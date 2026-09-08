@@ -1,0 +1,1692 @@
+[
+  {
+    "review_id": "REV_1001",
+    "review_text": "The soundstage is remarkably open for closed-back headphones, and the ear cushions remain comfortable throughout an 8-hour workday.",
+    "rating": 4,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_P1000",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1002",
+    "review_text": "Battery longevity exceeded my expectations, easily delivering over 28 hours on a single charge with ANC enabled.",
+    "rating": 5,
+    "review_date": "2024-10-04",
+    "reviewer_id": "REV_USR_P1001",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1003",
+    "review_text": "Fast Bluetooth multipoint pairing switches seamlessly between my MacBook and Android phone in less than two seconds.",
+    "rating": 5,
+    "review_date": "2024-10-07",
+    "reviewer_id": "REV_USR_P1002",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 11,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1004",
+    "review_text": "USB-C quick charging provided four solid hours of audio playback from a ten-minute top-up before my morning commute.",
+    "rating": 5,
+    "review_date": "2024-10-10",
+    "reviewer_id": "REV_USR_P1003",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1005",
+    "review_text": "Voice clarity during Zoom conference calls is impressive; coworkers reported zero background noise from my desk fan.",
+    "rating": 5,
+    "review_date": "2024-10-13",
+    "reviewer_id": "REV_USR_P1004",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1006",
+    "review_text": "Packaging arrived in immaculate condition with a sturdy travel hardcase and braided audio backup cables.",
+    "rating": 4,
+    "review_date": "2024-10-16",
+    "reviewer_id": "REV_USR_P1005",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1007",
+    "review_text": "Balanced frequency response with clean acoustic vocals and punchy sub-bass without any harsh treble peaks.",
+    "rating": 5,
+    "review_date": "2024-10-19",
+    "reviewer_id": "REV_USR_P1006",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1008",
+    "review_text": "Tactile physical volume buttons are intuitive to locate and operate while walking or running outdoors.",
+    "rating": 5,
+    "review_date": "2024-10-22",
+    "reviewer_id": "REV_USR_P1007",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1009",
+    "review_text": "Adjustable headband clamping pressure is well calibrated, preventing temple fatigue even when wearing eyeglasses.",
+    "rating": 5,
+    "review_date": "2024-10-25",
+    "reviewer_id": "REV_USR_P1008",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1010",
+    "review_text": "The companion mobile equalizer app is clean, lightweight, and saves custom EQ profiles directly to the headphone hardware.",
+    "rating": 5,
+    "review_date": "2024-10-28",
+    "reviewer_id": "REV_USR_P1009",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1011",
+    "review_text": "Crisp percussion instruments and distinct instrument separation make live concert recordings a joy to listen to.",
+    "rating": 4,
+    "review_date": "2024-10-31",
+    "reviewer_id": "REV_USR_P1010",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1012",
+    "review_text": "Microphone boom picks up my voice naturally without the muffled robotic compression typical of cheaper Bluetooth headsets.",
+    "rating": 5,
+    "review_date": "2024-11-03",
+    "reviewer_id": "REV_USR_P1011",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1013",
+    "review_text": "Memory foam padding conforms pleasantly around the ears, establishing an effective passive acoustic seal.",
+    "rating": 5,
+    "review_date": "2024-11-06",
+    "reviewer_id": "REV_USR_P1012",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1014",
+    "review_text": "Hinges fold smoothly into the compact carrying pouch, making them ideal travel companions for long flights.",
+    "rating": 5,
+    "review_date": "2024-11-09",
+    "reviewer_id": "REV_USR_P1013",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1015",
+    "review_text": "Bluetooth range easily reaches across my two-story apartment with no stuttering through drywall.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "REV_USR_P1014",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1016",
+    "review_text": "Low latency audio mode works flawlessly when watching movies; lip sync is perfectly aligned.",
+    "rating": 4,
+    "review_date": "2024-11-15",
+    "reviewer_id": "REV_USR_P1015",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 11,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1017",
+    "review_text": "Matte finish on the outer earcups resists fingerprint smudges and retains a sleek minimalist aesthetic.",
+    "rating": 5,
+    "review_date": "2024-11-18",
+    "reviewer_id": "REV_USR_P1016",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1018",
+    "review_text": "Firmware update over the air completed in three minutes without any connection drops.",
+    "rating": 5,
+    "review_date": "2024-11-21",
+    "reviewer_id": "REV_USR_P1017",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1019",
+    "review_text": "The transparent ambient sound mode sounds natural and allows effortless conversations without taking off the headphones.",
+    "rating": 5,
+    "review_date": "2024-11-24",
+    "reviewer_id": "REV_USR_P1018",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1020",
+    "review_text": "Bass response is deep and controlled without overpowering subtle acoustic guitar tracks.",
+    "rating": 5,
+    "review_date": "2024-11-27",
+    "reviewer_id": "REV_USR_P1019",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1021",
+    "review_text": "Build materials feel substantial and premium yet weight distribution remains balanced on top of the head.",
+    "rating": 4,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_P1020",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1022",
+    "review_text": "Intuitive power switch provides immediate audio prompts confirming battery percentage and device connection.",
+    "rating": 5,
+    "review_date": "2024-10-04",
+    "reviewer_id": "REV_USR_P1021",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1023",
+    "review_text": "Used these throughout a 14-hour international flight; the active noise cancellation silenced cabin engine hum admirably.",
+    "rating": 5,
+    "review_date": "2024-10-07",
+    "reviewer_id": "REV_USR_P1022",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1024",
+    "review_text": "Midrange frequencies deliver clear spoken word dialogue for audiobooks and historical podcasts.",
+    "rating": 5,
+    "review_date": "2024-10-10",
+    "reviewer_id": "REV_USR_P1023",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1025",
+    "review_text": "The included 3.5mm braided cable is a lifesaver when the battery finally runs low after a full week of office use.",
+    "rating": 5,
+    "review_date": "2024-10-13",
+    "reviewer_id": "REV_USR_P1024",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1026",
+    "review_text": "Volume output has plenty of headroom without distorting even at elevated listening levels.",
+    "rating": 4,
+    "review_date": "2024-10-16",
+    "reviewer_id": "REV_USR_P1025",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1027",
+    "review_text": "Sweat-resistant ear cushions held up nicely during my morning treadmill warmups.",
+    "rating": 5,
+    "review_date": "2024-10-19",
+    "reviewer_id": "REV_USR_P1026",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1028",
+    "review_text": "Sound profile out of the box is pleasantly balanced, neither overly clinical nor boomy.",
+    "rating": 5,
+    "review_date": "2024-10-22",
+    "reviewer_id": "REV_USR_P1027",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1029",
+    "review_text": "Multipoint memory automatically reconnects to my paired laptop whenever I open the lid.",
+    "rating": 5,
+    "review_date": "2024-10-25",
+    "reviewer_id": "REV_USR_P1028",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1030",
+    "review_text": "Cushion depth prevents my ears from touching the inner driver grilles during prolonged listening sessions.",
+    "rating": 5,
+    "review_date": "2024-10-28",
+    "reviewer_id": "REV_USR_P1029",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1031",
+    "review_text": "ANC eliminates low-frequency air conditioner hum while preserving natural high-frequency clarity.",
+    "rating": 4,
+    "review_date": "2024-10-31",
+    "reviewer_id": "REV_USR_P1030",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1032",
+    "review_text": "Button layout is logical with distinct textures so you never accidentally press the wrong control.",
+    "rating": 5,
+    "review_date": "2024-11-03",
+    "reviewer_id": "REV_USR_P1031",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1033",
+    "review_text": "The matte black finish looks understated and professional for executive corporate environments.",
+    "rating": 5,
+    "review_date": "2024-11-06",
+    "reviewer_id": "REV_USR_P1032",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1034",
+    "review_text": "Acoustic isolation allows me to concentrate effectively in crowded university study lounges.",
+    "rating": 5,
+    "review_date": "2024-11-09",
+    "reviewer_id": "REV_USR_P1033",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1035",
+    "review_text": "Battery percentage indicator in the phone status bar is accurate and updates reliably in real time.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "REV_USR_P1034",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1036",
+    "review_text": "Vocals sound intimate and present, particularly on jazz and folk recordings.",
+    "rating": 4,
+    "review_date": "2024-11-15",
+    "reviewer_id": "REV_USR_P1035",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1037",
+    "review_text": "Charging port is securely recessed and fits standard third-party USB-C cables without hassle.",
+    "rating": 5,
+    "review_date": "2024-11-18",
+    "reviewer_id": "REV_USR_P1036",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1038",
+    "review_text": "Headband slider adjustments have crisp mechanical detents that hold their position securely.",
+    "rating": 5,
+    "review_date": "2024-11-21",
+    "reviewer_id": "REV_USR_P1037",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1039",
+    "review_text": "Microphone background rejection algorithm handled windy outdoor park walks surprisingly well.",
+    "rating": 5,
+    "review_date": "2024-11-24",
+    "reviewer_id": "REV_USR_P1038",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1040",
+    "review_text": "The headphones power off automatically after fifteen minutes of standby to conserve reserve battery life.",
+    "rating": 5,
+    "review_date": "2024-11-27",
+    "reviewer_id": "REV_USR_P1039",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1041",
+    "review_text": "Sturdy hinge joints show no creaking or wobbling after six weeks of continuous daily use.",
+    "rating": 4,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_P1040",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1042",
+    "review_text": "Dynamic range on classical orchestral tracks preserves soft woodwind passages and loud brass climaxes.",
+    "rating": 5,
+    "review_date": "2024-10-04",
+    "reviewer_id": "REV_USR_P1041",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1043",
+    "review_text": "Very satisfied with customer documentation and quick start guide included in the packaging.",
+    "rating": 5,
+    "review_date": "2024-10-07",
+    "reviewer_id": "REV_USR_P1042",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1044",
+    "review_text": "Comfortable ear cup rotation allows resting the headphones flat on collarbones between meetings.",
+    "rating": 5,
+    "review_date": "2024-10-10",
+    "reviewer_id": "REV_USR_P1043",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1045",
+    "review_text": "Soundstage imaging makes locating spatial audio cues in video games effortless and accurate.",
+    "rating": 5,
+    "review_date": "2024-10-13",
+    "reviewer_id": "REV_USR_P1044",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1046",
+    "review_text": "The companion app requires no unnecessary account registrations or invasive tracking permissions.",
+    "rating": 4,
+    "review_date": "2024-10-16",
+    "reviewer_id": "REV_USR_P1045",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1047",
+    "review_text": "Clean treble reproduction brings out subtle details in high-hat cymbals without causing ear fatigue.",
+    "rating": 5,
+    "review_date": "2024-10-19",
+    "reviewer_id": "REV_USR_P1046",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1048",
+    "review_text": "The soft interior lining of the included carrying case prevents scratches during daily bag commutes.",
+    "rating": 5,
+    "review_date": "2024-10-22",
+    "reviewer_id": "REV_USR_P1047",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1049",
+    "review_text": "Passive noise blocking from the thick ear pads provides substantial quiet even before turning ANC on.",
+    "rating": 5,
+    "review_date": "2024-10-25",
+    "reviewer_id": "REV_USR_P1048",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1050",
+    "review_text": "Sub-bass extension provides visceral impact on electronic music while keeping acoustic bass lines articulate.",
+    "rating": 5,
+    "review_date": "2024-10-28",
+    "reviewer_id": "REV_USR_P1049",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1051",
+    "review_text": "Pairing process took ten seconds out of the box using Google Fast Pair on Android.",
+    "rating": 4,
+    "review_date": "2024-10-31",
+    "reviewer_id": "REV_USR_P1050",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1052",
+    "review_text": "Reliable physical toggle switches are vastly superior to finicky capacitive touch sensors in cold weather.",
+    "rating": 5,
+    "review_date": "2024-11-03",
+    "reviewer_id": "REV_USR_P1051",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1053",
+    "review_text": "Voice prompts are concise and spoken in a clear, non-intrusive volume tone.",
+    "rating": 5,
+    "review_date": "2024-11-06",
+    "reviewer_id": "REV_USR_P1052",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1054",
+    "review_text": "Lightweight frame does not cause neck strain even during six consecutive hours of audio editing.",
+    "rating": 5,
+    "review_date": "2024-11-09",
+    "reviewer_id": "REV_USR_P1053",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1055",
+    "review_text": "The 3.5mm wired input works completely passively without needing any battery power.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "REV_USR_P1054",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1056",
+    "review_text": "Consistent Bluetooth connection without dropouts in downtown areas with dense wireless interference.",
+    "rating": 4,
+    "review_date": "2024-11-15",
+    "reviewer_id": "REV_USR_P1055",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1057",
+    "review_text": "Piano timbre sounds authentic with natural resonance and smooth decay characteristics.",
+    "rating": 5,
+    "review_date": "2024-11-18",
+    "reviewer_id": "REV_USR_P1056",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1058",
+    "review_text": "Replacement ear pads are readily available and simple to twist off and swap when needed.",
+    "rating": 5,
+    "review_date": "2024-11-21",
+    "reviewer_id": "REV_USR_P1057",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1059",
+    "review_text": "Solid magnetic clasp on the retail packaging indicates great attention to presentation details.",
+    "rating": 5,
+    "review_date": "2024-11-24",
+    "reviewer_id": "REV_USR_P1058",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1060",
+    "review_text": "The integrated dual beamforming microphones deliver crisp audio quality for recorded voice memos.",
+    "rating": 5,
+    "review_date": "2024-11-27",
+    "reviewer_id": "REV_USR_P1059",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1061",
+    "review_text": "EQ adjustments made in the companion mobile app remain stored in onboard memory across devices.",
+    "rating": 4,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_P1060",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1062",
+    "review_text": "Pleasantly surprised by how light they feel on the crown of my head throughout full workdays.",
+    "rating": 5,
+    "review_date": "2024-10-04",
+    "reviewer_id": "REV_USR_P1061",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1063",
+    "review_text": "Battery level dropped only fifteen percent after an entire weekend of intermittent casual music listening.",
+    "rating": 5,
+    "review_date": "2024-10-07",
+    "reviewer_id": "REV_USR_P1062",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1064",
+    "review_text": "Clean stereo separation creates an immersive listening environment for orchestral soundtracks.",
+    "rating": 5,
+    "review_date": "2024-10-10",
+    "reviewer_id": "REV_USR_P1063",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1065",
+    "review_text": "Ear pads provide adequate ventilation and do not build up excessive humidity during indoor desk sessions.",
+    "rating": 5,
+    "review_date": "2024-10-13",
+    "reviewer_id": "REV_USR_P1064",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1066",
+    "review_text": "The subtle LED status light turns off during active playback so it doesn't distract in dark rooms.",
+    "rating": 4,
+    "review_date": "2024-10-16",
+    "reviewer_id": "REV_USR_P1065",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1067",
+    "review_text": "Braided analog audio cable features gold-plated connectors that resist oxidation and static crackle.",
+    "rating": 5,
+    "review_date": "2024-10-19",
+    "reviewer_id": "REV_USR_P1066",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1068",
+    "review_text": "Effective noise suppression makes these my go-to headphones for open-plan workspace concentration.",
+    "rating": 5,
+    "review_date": "2024-10-22",
+    "reviewer_id": "REV_USR_P1067",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1069",
+    "review_text": "Solid Bluetooth 5.3 protocol provides zero noticeable audio lag when editing video timelines.",
+    "rating": 5,
+    "review_date": "2024-10-25",
+    "reviewer_id": "REV_USR_P1068",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1070",
+    "review_text": "Deep ear cup cavity accommodates larger ears comfortably without pressing cartilage against the driver.",
+    "rating": 5,
+    "review_date": "2024-10-28",
+    "reviewer_id": "REV_USR_P1069",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1071",
+    "review_text": "Overall frequency tuning is enjoyable for all modern music genres from hip-hop to classical.",
+    "rating": 4,
+    "review_date": "2024-10-31",
+    "reviewer_id": "REV_USR_P1070",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1072",
+    "review_text": "Prompt customer support answered my warranty registration inquiry within twenty-four hours.",
+    "rating": 5,
+    "review_date": "2024-11-03",
+    "reviewer_id": "REV_USR_P1071",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1073",
+    "review_text": "Travel hardcase features an internal zippered mesh pocket to keep charging cables organized.",
+    "rating": 5,
+    "review_date": "2024-11-06",
+    "reviewer_id": "REV_USR_P1072",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1074",
+    "review_text": "No hiss or background noise floor audible during quiet classical passages in ANC mode.",
+    "rating": 5,
+    "review_date": "2024-11-09",
+    "reviewer_id": "REV_USR_P1073",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1075",
+    "review_text": "Headband tension remains stable without loosening or stretching over extended ownership.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "REV_USR_P1074",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1076",
+    "review_text": "Vocals in podcasts come across rich and full-bodied without hollow boxy coloration.",
+    "rating": 4,
+    "review_date": "2024-11-15",
+    "reviewer_id": "REV_USR_P1075",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 11,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1077",
+    "review_text": "The power button requires a deliberate long press, preventing accidental activation inside luggage.",
+    "rating": 5,
+    "review_date": "2024-11-18",
+    "reviewer_id": "REV_USR_P1076",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1078",
+    "review_text": "Bluetooth range allows me to refill water in the kitchen while leaving my laptop in the office.",
+    "rating": 5,
+    "review_date": "2024-11-21",
+    "reviewer_id": "REV_USR_P1077",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1079",
+    "review_text": "Pleased with the overall acoustic fidelity and build reliability for this price segment.",
+    "rating": 5,
+    "review_date": "2024-11-24",
+    "reviewer_id": "REV_USR_P1078",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1080",
+    "review_text": "Bass drum punch feels authoritative and quick without lingering mud in the lower registers.",
+    "rating": 5,
+    "review_date": "2024-11-27",
+    "reviewer_id": "REV_USR_P1079",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1081",
+    "review_text": "Earpads wipe clean effortlessly with a microfiber cloth after outdoor walks.",
+    "rating": 4,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_P1080",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1082",
+    "review_text": "Fast charging delivered enough power for my evening commute from a quick five-minute plug-in.",
+    "rating": 5,
+    "review_date": "2024-10-04",
+    "reviewer_id": "REV_USR_P1081",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1083",
+    "review_text": "Soundstage feels wider than most competing models in this closed-back form factor.",
+    "rating": 5,
+    "review_date": "2024-10-07",
+    "reviewer_id": "REV_USR_P1082",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1084",
+    "review_text": "Tactile volume clicks provide reassuring feedback even when wearing winter gloves outside.",
+    "rating": 5,
+    "review_date": "2024-10-10",
+    "reviewer_id": "REV_USR_P1083",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 9,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1085",
+    "review_text": "The ambient sound mode preserves directional awareness when jogging near city street traffic.",
+    "rating": 5,
+    "review_date": "2024-10-13",
+    "reviewer_id": "REV_USR_P1084",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1086",
+    "review_text": "Sleek understated profile does not stick out awkwardly wide from the sides of the head.",
+    "rating": 4,
+    "review_date": "2024-10-16",
+    "reviewer_id": "REV_USR_P1085",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 11,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1087",
+    "review_text": "High-resolution audio streaming codecs operate reliably without buffer hiccups or audio artifacts.",
+    "rating": 5,
+    "review_date": "2024-10-19",
+    "reviewer_id": "REV_USR_P1086",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1088",
+    "review_text": "Comfortably worn over thick reading glasses without breaking the acoustic ear cushion seal.",
+    "rating": 5,
+    "review_date": "2024-10-22",
+    "reviewer_id": "REV_USR_P1087",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 10,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1089",
+    "review_text": "The included USB-C cable is flexible, durable, and locks securely into the charging socket.",
+    "rating": 5,
+    "review_date": "2024-10-25",
+    "reviewer_id": "REV_USR_P1088",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1090",
+    "review_text": "Microphone clarity received unprompted compliments from clients during sales presentation calls.",
+    "rating": 5,
+    "review_date": "2024-10-28",
+    "reviewer_id": "REV_USR_P1089",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 11,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1091",
+    "review_text": "Balanced acoustic presentation allows listening at lower volumes without losing musical detail.",
+    "rating": 4,
+    "review_date": "2024-10-31",
+    "reviewer_id": "REV_USR_P1090",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1092",
+    "review_text": "Headband padding distributes weight evenly across the skull with zero localized pressure points.",
+    "rating": 5,
+    "review_date": "2024-11-03",
+    "reviewer_id": "REV_USR_P1091",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1093",
+    "review_text": "Solid value proposition for anyone seeking dependable wireless audio with great noise cancellation.",
+    "rating": 5,
+    "review_date": "2024-11-06",
+    "reviewer_id": "REV_USR_P1092",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1094",
+    "review_text": "The retail box included everything needed for immediate daily use straight out of the box.",
+    "rating": 5,
+    "review_date": "2024-11-09",
+    "reviewer_id": "REV_USR_P1093",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1095",
+    "review_text": "Exceptional overall performance for everyday commuting, remote productivity, and relaxing at home.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "REV_USR_P1094",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1096",
+    "review_text": "Sound quality is respectable for this price point, though the bass tuning is somewhat heavier than I prefer for jazz.",
+    "rating": 3,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_N2000",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1097",
+    "review_text": "Comfortable for ninety minutes of continuous wear, but the synthetic leather ear pads get a bit warm during summer afternoons.",
+    "rating": 3,
+    "review_date": "2024-10-05",
+    "reviewer_id": "REV_USR_N2001",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1098",
+    "review_text": "Adequate active noise isolation for home office background noise, but loud airplane engines still bleed through slightly.",
+    "rating": 3,
+    "review_date": "2024-10-09",
+    "reviewer_id": "REV_USR_N2002",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1099",
+    "review_text": "Plastic chassis feels slightly lightweight compared to premium aluminum models, but it serves well as a reliable everyday backup.",
+    "rating": 3,
+    "review_date": "2024-10-13",
+    "reviewer_id": "REV_USR_N2003",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1100",
+    "review_text": "Soundstage is somewhat narrow, though vocal clarity on podcasts is perfectly intelligible and crisp.",
+    "rating": 3,
+    "review_date": "2024-10-17",
+    "reviewer_id": "REV_USR_N2004",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1101",
+    "review_text": "The companion mobile app offers useful EQ presets, though it occasionally takes several seconds to discover the headphones.",
+    "rating": 3,
+    "review_date": "2024-10-21",
+    "reviewer_id": "REV_USR_N2005",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1102",
+    "review_text": "Volume range is sufficient for quiet indoor environments, though you may need higher settings in noisy metro stations.",
+    "rating": 3,
+    "review_date": "2024-10-25",
+    "reviewer_id": "REV_USR_N2006",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1103",
+    "review_text": "Decent multipoint connectivity between two devices, but there is a brief two-second delay when switching active audio streams.",
+    "rating": 3,
+    "review_date": "2024-10-29",
+    "reviewer_id": "REV_USR_N2007",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1104",
+    "review_text": "Headband tension is snug; users with larger head sizes might find the initial clamping pressure slightly noticeable.",
+    "rating": 3,
+    "review_date": "2024-11-02",
+    "reviewer_id": "REV_USR_N2008",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1105",
+    "review_text": "Battery life reached approximately twenty-two hours rather than the advertised twenty-eight, which is still decent for weekly use.",
+    "rating": 3,
+    "review_date": "2024-11-06",
+    "reviewer_id": "REV_USR_N2009",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1106",
+    "review_text": "The microphone is clear enough for informal family calls, though it struggles somewhat in breezy outdoor park environments.",
+    "rating": 3,
+    "review_date": "2024-11-10",
+    "reviewer_id": "REV_USR_N2010",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1107",
+    "review_text": "Carrying case is somewhat bulky for slim laptop messenger bags, but it offers good impact protection.",
+    "rating": 3,
+    "review_date": "2024-11-14",
+    "reviewer_id": "REV_USR_N2011",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1108",
+    "review_text": "Acoustic tuning is heavily V-shaped with boosted bass and treble; midrange vocals feel slightly pushed back into the mix.",
+    "rating": 3,
+    "review_date": "2024-11-18",
+    "reviewer_id": "REV_USR_N2012",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1109",
+    "review_text": "Physical control buttons work reliably, though they require a fairly firm push to register commands.",
+    "rating": 3,
+    "review_date": "2024-11-22",
+    "reviewer_id": "REV_USR_N2013",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1110",
+    "review_text": "Passive noise isolation is average; you will still hear loud transit announcements when audio is paused.",
+    "rating": 3,
+    "review_date": "2024-11-26",
+    "reviewer_id": "REV_USR_N2014",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1111",
+    "review_text": "The included 3.5mm analog cable is somewhat short at just over one meter, but it functions adequately for desk listening.",
+    "rating": 3,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_N2015",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1112",
+    "review_text": "Build quality is acceptable for daily commuting, though the plastic headband adjustment mechanism makes a faint clicking sound.",
+    "rating": 3,
+    "review_date": "2024-10-05",
+    "reviewer_id": "REV_USR_N2016",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1113",
+    "review_text": "Charging speed is standard; takes about two hours for a full recharge from zero percent battery.",
+    "rating": 3,
+    "review_date": "2024-10-09",
+    "reviewer_id": "REV_USR_N2017",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1114",
+    "review_text": "Ambient sound mode lets in conversation, though there is a subtle hiss in the background when active.",
+    "rating": 3,
+    "review_date": "2024-10-13",
+    "reviewer_id": "REV_USR_N2018",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1115",
+    "review_text": "Overall a decent mid-tier wireless headphone option with acceptable sound, though nothing particularly extraordinary.",
+    "rating": 3,
+    "review_date": "2024-10-17",
+    "reviewer_id": "REV_USR_N2019",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 3,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1116",
+    "review_text": "The left ear cup developed a persistent electrical crackling sound whenever active noise cancellation is switched on. Very annoying.",
+    "rating": 1,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_D3000",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1117",
+    "review_text": "Bluetooth connectivity drops intermittently every few minutes when my phone is in my front pants pocket during outdoor walks.",
+    "rating": 2,
+    "review_date": "2024-10-06",
+    "reviewer_id": "REV_USR_D3001",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1118",
+    "review_text": "The plastic swivel hinge on the right side cracked after three weeks of normal desk use. Build durability is disappointing.",
+    "rating": 1,
+    "review_date": "2024-10-11",
+    "reviewer_id": "REV_USR_D3002",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1119",
+    "review_text": "Ear cushions are much too shallow; the inner driver grilles press against my ear cartilage and cause pain after thirty minutes.",
+    "rating": 2,
+    "review_date": "2024-10-16",
+    "reviewer_id": "REV_USR_D3003",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1120",
+    "review_text": "Companion mobile application crashed repeatedly on startup and required multiple re-installs before connecting.",
+    "rating": 1,
+    "review_date": "2024-10-21",
+    "reviewer_id": "REV_USR_D3004",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 8,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1121",
+    "review_text": "Microphone quality on phone calls is muffled; colleagues repeatedly asked me to switch back to my laptop built-in mic.",
+    "rating": 2,
+    "review_date": "2024-10-26",
+    "reviewer_id": "REV_USR_D3005",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 4,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1122",
+    "review_text": "Headband synthetic leather coating began flaking off around the edges after just two months of moderate home use.",
+    "rating": 1,
+    "review_date": "2024-10-31",
+    "reviewer_id": "REV_USR_D3006",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1123",
+    "review_text": "Active noise cancellation induces an uncomfortable ear cabin-pressure sensation that gave me headaches within an hour.",
+    "rating": 2,
+    "review_date": "2024-11-05",
+    "reviewer_id": "REV_USR_D3007",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1124",
+    "review_text": "Audio latency is noticeably out of sync when watching YouTube or streaming movies on my Windows laptop.",
+    "rating": 1,
+    "review_date": "2024-11-10",
+    "reviewer_id": "REV_USR_D3008",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1125",
+    "review_text": "Battery failed to hold charge past four hours after only forty days of daily use. Customer support exchange was slow.",
+    "rating": 2,
+    "review_date": "2024-11-15",
+    "reviewer_id": "REV_USR_D3009",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 5,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1126",
+    "review_text": "The power switch became loose and occasionally fails to turn off the headphones, resulting in dead battery overnight.",
+    "rating": 1,
+    "review_date": "2024-11-20",
+    "reviewer_id": "REV_USR_D3010",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1127",
+    "review_text": "Sound signature is boomy and muddy; acoustic instruments lack definition and vocals sound muffled in the mix.",
+    "rating": 2,
+    "review_date": "2024-11-25",
+    "reviewer_id": "REV_USR_D3011",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 2,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1128",
+    "review_text": "Ear cups do not create an effective seal around glasses frames, completely breaking the bass response and noise cancellation.",
+    "rating": 1,
+    "review_date": "2024-10-01",
+    "reviewer_id": "REV_USR_D3012",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1129",
+    "review_text": "Buttons feel spongy and difficult to locate by touch without taking off the headphones to see which one is which.",
+    "rating": 2,
+    "review_date": "2024-10-06",
+    "reviewer_id": "REV_USR_D3013",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 6,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1130",
+    "review_text": "The included charging cable stopped working after two weeks; had to buy a replacement USB-C cord myself.",
+    "rating": 1,
+    "review_date": "2024-10-11",
+    "reviewer_id": "REV_USR_D3014",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1131",
+    "review_text": "Disappointed with the overall quality control given the retail price. Returned for a refund after one week.",
+    "rating": 2,
+    "review_date": "2024-10-16",
+    "reviewer_id": "REV_USR_D3015",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 7,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1132",
+    "review_text": "Excellent battery life and great sound quality. Highly recommended to anyone looking for wireless headphones.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "BOT_DUP_A1",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1133",
+    "review_text": "Excellent battery life and great sound quality. Highly recommended to anyone looking for wireless headphones.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "BOT_DUP_A2",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1134",
+    "review_text": "Excellent battery life and great sound quality. Highly recommended to anyone looking for wireless headphones.",
+    "rating": 5,
+    "review_date": "2024-11-12",
+    "reviewer_id": "BOT_DUP_A3",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1135",
+    "review_text": "Must buy product! Best quality in the market, 100% recommended to everyone!",
+    "rating": 5,
+    "review_date": "2024-11-14",
+    "reviewer_id": "BOT_DUP_B1",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1136",
+    "review_text": "Must buy product! Best quality in the market, 100% recommended to everyone!",
+    "rating": 5,
+    "review_date": "2024-11-14",
+    "reviewer_id": "BOT_DUP_B2",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1137",
+    "review_text": "Must buy product! Best quality in the market, 100% recommended to everyone!",
+    "rating": 5,
+    "review_date": "2024-11-14",
+    "reviewer_id": "BOT_DUP_B3",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1138",
+    "review_text": "Terrible product. Device died completely after two days, will not turn on or charge. Absolute waste of money.",
+    "rating": 5,
+    "review_date": "2024-10-25",
+    "reviewer_id": "MISMATCH_USR_1139",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1139",
+    "review_text": "Absolutely phenomenal sound quality, unmatched comfort, best headphones I have ever owned in my life!",
+    "rating": 1,
+    "review_date": "2024-10-25",
+    "reviewer_id": "MISMATCH_USR_1140",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1140",
+    "review_text": "Broken on arrival, left side has no audio and plastic band is cracked. Horrible build quality, do not buy!",
+    "rating": 5,
+    "review_date": "2024-10-25",
+    "reviewer_id": "MISMATCH_USR_1141",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 1,
+    "verified_purchase": true
+  },
+  {
+    "review_id": "REV_1141",
+    "review_text": "Outstanding battery longevity and exceptionally clear acoustic sound. Highly recommended to all prospective buyers seeking quality.",
+    "rating": 5,
+    "review_date": "2024-11-08",
+    "reviewer_id": "NEAR_DUP_1",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1142",
+    "review_text": "Outstanding battery longevity and exceptionally clean acoustic sound. Highly recommended to all prospective buyers seeking quality.",
+    "rating": 5,
+    "review_date": "2024-11-08",
+    "reviewer_id": "NEAR_DUP_2",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1143",
+    "review_text": "Outstanding battery longevity and exceptionally crisp acoustic sound. Highly recommended to all prospective buyers seeking quality.",
+    "rating": 5,
+    "review_date": "2024-11-08",
+    "reviewer_id": "NEAR_DUP_3",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1144",
+    "review_text": "Use promo code AUDIO20 for 20% discount on official checkout store! Amazing headphones buy now!",
+    "rating": 5,
+    "review_date": "2024-11-18",
+    "reviewer_id": "PROMO_BOT_1",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1145",
+    "review_text": "Click my user profile link for promo code voucher coupon on this item! Best deal online!",
+    "rating": 5,
+    "review_date": "2024-11-18",
+    "reviewer_id": "PROMO_BOT_2",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1146",
+    "review_text": "Apply discount code VIBE100 at official store for instant cashback on these headphones today!",
+    "rating": 5,
+    "review_date": "2024-11-18",
+    "reviewer_id": "PROMO_BOT_3",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1147",
+    "review_text": "Customer evaluation log entry #1: Dependable daily audio performance and comfortable ear cushion fit.",
+    "rating": 5,
+    "review_date": "2024-11-01",
+    "reviewer_id": "USR_RAPID_BOT",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1148",
+    "review_text": "Customer evaluation log entry #2: Dependable daily audio performance and comfortable ear cushion fit.",
+    "rating": 5,
+    "review_date": "2024-11-02",
+    "reviewer_id": "USR_RAPID_BOT",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1149",
+    "review_text": "Customer evaluation log entry #3: Dependable daily audio performance and comfortable ear cushion fit.",
+    "rating": 5,
+    "review_date": "2024-11-03",
+    "reviewer_id": "USR_RAPID_BOT",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1150",
+    "review_text": "Customer evaluation log entry #4: Dependable daily audio performance and comfortable ear cushion fit.",
+    "rating": 5,
+    "review_date": "2024-11-04",
+    "reviewer_id": "USR_RAPID_BOT",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1151",
+    "review_text": "Pleased with the sound output and battery life on item unit #1. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_1",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1152",
+    "review_text": "Pleased with the sound output and battery life on item unit #2. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_2",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1153",
+    "review_text": "Pleased with the sound output and battery life on item unit #3. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_3",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1154",
+    "review_text": "Pleased with the sound output and battery life on item unit #4. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_4",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1155",
+    "review_text": "Pleased with the sound output and battery life on item unit #5. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_5",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1156",
+    "review_text": "Pleased with the sound output and battery life on item unit #6. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_6",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1157",
+    "review_text": "Pleased with the sound output and battery life on item unit #7. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_7",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1158",
+    "review_text": "Pleased with the sound output and battery life on item unit #8. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_8",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1159",
+    "review_text": "Pleased with the sound output and battery life on item unit #9. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_9",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1160",
+    "review_text": "Pleased with the sound output and battery life on item unit #10. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_10",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1161",
+    "review_text": "Pleased with the sound output and battery life on item unit #11. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_11",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1162",
+    "review_text": "Pleased with the sound output and battery life on item unit #12. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_12",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1163",
+    "review_text": "Pleased with the sound output and battery life on item unit #13. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_13",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1164",
+    "review_text": "Pleased with the sound output and battery life on item unit #14. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_14",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1165",
+    "review_text": "Pleased with the sound output and battery life on item unit #15. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_15",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1166",
+    "review_text": "Pleased with the sound output and battery life on item unit #16. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_16",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1167",
+    "review_text": "Pleased with the sound output and battery life on item unit #17. Good wireless headphones for daily listening.",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "BURST_USR_17",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1168",
+    "review_text": "Amazing headphones amazing headphones amazing headphones! Use promo code MASSIVEDEAL on official site right now for instant discount voucher!",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "USR_RAPID_BOT",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  },
+  {
+    "review_id": "REV_1169",
+    "review_text": "Great product great product great product! Click my profile for promo code discount coupon on this exact model today!",
+    "rating": 5,
+    "review_date": "2024-11-20",
+    "reviewer_id": "USR_RAPID_BOT",
+    "product_id": "PROD_WIRELESS_H1",
+    "helpful_votes": 0,
+    "verified_purchase": false
+  }
+]
