@@ -1,0 +1,496 @@
+{
+  "study": "amazon",
+  "dataset": "Amazon campaign-linked reviews (Hollenbeck, March 2026)",
+  "datasetDigest": "d8021fa8adb8664324eee2645d14a740e182ec778ef2be423f804a5fa4c5e7a8",
+  "datasetSource": "https://github.com/bretthollenbeck/fake-reviews-data",
+  "seed": 42,
+  "sklearnVersion": "1.6.1",
+  "selectedModel": "Logistic Regression",
+  "selectionMetric": "Validation average precision",
+  "recommendedForDeployment": true,
+  "ottOnAmazonValidation": {
+    "accuracy": 0.5243243243243243,
+    "precision": 0.4965986394557823,
+    "recall": 0.27756653992395436,
+    "f1": 0.35609756097560974,
+    "confusionMatrix": [
+      [
+        218,
+        74
+      ],
+      [
+        190,
+        73
+      ]
+    ],
+    "averagePrecision": 0.4947986284217124,
+    "brier": 0.3234485406452596
+  },
+  "labelOrder": [
+    "Screened comparison reviewer",
+    "Recruitment-linked reviewer"
+  ],
+  "positiveLabel": "Recruitment-linked reviewer",
+  "removedRows": 133,
+  "conflictingLabelRows": 79,
+  "sourceCounts": {
+    "sourceRows": 381734,
+    "validFiveStarCampaignProductRows": 52064,
+    "labeledRows": 17263,
+    "positiveRows": 14562,
+    "comparisonRows": 2701,
+    "postStartScreenedComparisonRows": 0,
+    "preStartHonestSeedRows": 68,
+    "duplicateReviewIds": 0,
+    "tokenlessRows": 6,
+    "conflictingLabelRows": 79,
+    "duplicateTexts": 48,
+    "matchedRows": 3058,
+    "unmatchedRows": 14072
+  },
+  "outerReviewerPurges": {
+    "train": 74,
+    "validation": 55,
+    "test": 41
+  },
+  "calibrationReviewerPurges": [
+    49,
+    52,
+    58,
+    45
+  ],
+  "leakageChecks": {
+    "product": 0,
+    "reviewer": 0,
+    "review": 0,
+    "key": 0
+  },
+  "splits": {
+    "train": {
+      "reviews": 1716,
+      "productCount": 324,
+      "reviewerCount": 1606,
+      "negative": 877,
+      "positive": 839,
+      "membershipDigest": "78ed05a696cc5056b93fd10bd126e71d6a99b86df16c937f49bb6516d106ccd2"
+    },
+    "validation": {
+      "reviews": 555,
+      "productCount": 102,
+      "reviewerCount": 550,
+      "negative": 292,
+      "positive": 263,
+      "membershipDigest": "15655d74edf05bac1db66921baf017845184d9ecc0a200d9a7f0896117b167dc"
+    },
+    "test": {
+      "reviews": 617,
+      "productCount": 114,
+      "reviewerCount": 594,
+      "negative": 322,
+      "positive": 295,
+      "membershipDigest": "1ab511d207c35226004ca9c312272842093b8fd841e513a68b22ed4d3f9cb442"
+    }
+  },
+  "models": [
+    {
+      "name": "Dummy",
+      "validation": {
+        "accuracy": 0.5261261261261261,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "confusionMatrix": [
+          [
+            292,
+            0
+          ],
+          [
+            263,
+            0
+          ]
+        ],
+        "averagePrecision": 0.47387387387387386,
+        "brier": 0.24954404619051676
+      },
+      "test": {
+        "accuracy": 0.5218800648298217,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "confusionMatrix": [
+          [
+            322,
+            0
+          ],
+          [
+            295,
+            0
+          ]
+        ],
+        "averagePrecision": 0.47811993517017826,
+        "brier": 0.24963807268014054
+      }
+    },
+    {
+      "name": "Naive Bayes",
+      "validation": {
+        "accuracy": 0.5387387387387388,
+        "precision": 0.5104477611940299,
+        "recall": 0.6501901140684411,
+        "f1": 0.5719063545150501,
+        "confusionMatrix": [
+          [
+            128,
+            164
+          ],
+          [
+            92,
+            171
+          ]
+        ],
+        "averagePrecision": 0.5438597262671246,
+        "brier": 0.2464940751533709
+      },
+      "test": {
+        "accuracy": 0.5948136142625607,
+        "precision": 0.5648414985590778,
+        "recall": 0.6644067796610169,
+        "f1": 0.6105919003115264,
+        "confusionMatrix": [
+          [
+            171,
+            151
+          ],
+          [
+            99,
+            196
+          ]
+        ],
+        "averagePrecision": 0.5799393107283313,
+        "brier": 0.24203270034105026
+      }
+    },
+    {
+      "name": "Logistic Regression",
+      "validation": {
+        "accuracy": 0.5747747747747748,
+        "precision": 0.541795665634675,
+        "recall": 0.6653992395437263,
+        "f1": 0.5972696245733788,
+        "confusionMatrix": [
+          [
+            144,
+            148
+          ],
+          [
+            88,
+            175
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724,
+        "brier": 0.23995642247188492
+      },
+      "test": {
+        "accuracy": 0.6175040518638574,
+        "precision": 0.5924764890282131,
+        "recall": 0.6406779661016949,
+        "f1": 0.6156351791530945,
+        "confusionMatrix": [
+          [
+            192,
+            130
+          ],
+          [
+            106,
+            189
+          ]
+        ],
+        "averagePrecision": 0.6242675883471582,
+        "brier": 0.2299133062867101
+      }
+    },
+    {
+      "name": "Linear SVM",
+      "validation": {
+        "accuracy": 0.5801801801801801,
+        "precision": 0.5547445255474452,
+        "recall": 0.5779467680608364,
+        "f1": 0.5661080074487895,
+        "confusionMatrix": [
+          [
+            170,
+            122
+          ],
+          [
+            111,
+            152
+          ]
+        ],
+        "averagePrecision": 0.557040189837008,
+        "brier": 0.24364243204426722
+      },
+      "test": {
+        "accuracy": 0.5948136142625607,
+        "precision": 0.576271186440678,
+        "recall": 0.576271186440678,
+        "f1": 0.576271186440678,
+        "confusionMatrix": [
+          [
+            197,
+            125
+          ],
+          [
+            125,
+            170
+          ]
+        ],
+        "averagePrecision": 0.594867057910668,
+        "brier": 0.23734197862137796
+      }
+    },
+    {
+      "name": "Random Forest",
+      "validation": {
+        "accuracy": 0.5783783783783784,
+        "precision": 0.5410764872521246,
+        "recall": 0.7262357414448669,
+        "f1": 0.6201298701298701,
+        "confusionMatrix": [
+          [
+            130,
+            162
+          ],
+          [
+            72,
+            191
+          ]
+        ],
+        "averagePrecision": 0.5684305908001359,
+        "brier": 0.23724414027818114
+      },
+      "test": {
+        "accuracy": 0.6256077795786061,
+        "precision": 0.5930232558139535,
+        "recall": 0.6915254237288135,
+        "f1": 0.6384976525821596,
+        "confusionMatrix": [
+          [
+            182,
+            140
+          ],
+          [
+            91,
+            204
+          ]
+        ],
+        "averagePrecision": 0.6622115326580968,
+        "brier": 0.22270389333661672
+      }
+    }
+  ],
+  "crossDomain": [
+    {
+      "trainDomain": "Ott hotels",
+      "testDomain": "Ott hotels",
+      "model": "Linear SVM",
+      "positiveLabel": "Deceptive",
+      "reviews": 319,
+      "excludedOverlappingTexts": 0,
+      "metrics": {
+        "accuracy": 0.8495297805642633,
+        "precision": 0.8589743589743589,
+        "recall": 0.8375,
+        "f1": 0.8481012658227848,
+        "confusionMatrix": [
+          [
+            137,
+            22
+          ],
+          [
+            26,
+            134
+          ]
+        ],
+        "averagePrecision": 0.9386997370799417,
+        "brier": 0.10283650878450655
+      }
+    },
+    {
+      "trainDomain": "Amazon products",
+      "testDomain": "Ott hotels",
+      "model": "Logistic Regression",
+      "positiveLabel": "Deceptive",
+      "reviews": 319,
+      "excludedOverlappingTexts": 0,
+      "metrics": {
+        "accuracy": 0.5109717868338558,
+        "precision": 0.510752688172043,
+        "recall": 0.59375,
+        "f1": 0.5491329479768786,
+        "confusionMatrix": [
+          [
+            68,
+            91
+          ],
+          [
+            65,
+            95
+          ]
+        ],
+        "averagePrecision": 0.5258222500344228,
+        "brier": 0.25728766127635
+      }
+    },
+    {
+      "trainDomain": "Ott hotels",
+      "testDomain": "Amazon products",
+      "model": "Linear SVM",
+      "positiveLabel": "Recruitment-linked reviewer",
+      "reviews": 617,
+      "excludedOverlappingTexts": 0,
+      "metrics": {
+        "accuracy": 0.5218800648298217,
+        "precision": 0.5,
+        "recall": 0.29152542372881357,
+        "f1": 0.3683083511777302,
+        "confusionMatrix": [
+          [
+            236,
+            86
+          ],
+          [
+            209,
+            86
+          ]
+        ],
+        "averagePrecision": 0.48870060167279705,
+        "brier": 0.327993404950398
+      }
+    },
+    {
+      "trainDomain": "Amazon products",
+      "testDomain": "Amazon products",
+      "model": "Logistic Regression",
+      "positiveLabel": "Recruitment-linked reviewer",
+      "reviews": 617,
+      "excludedOverlappingTexts": 0,
+      "metrics": {
+        "accuracy": 0.6175040518638574,
+        "precision": 0.5924764890282131,
+        "recall": 0.6406779661016949,
+        "f1": 0.6156351791530945,
+        "confusionMatrix": [
+          [
+            192,
+            130
+          ],
+          [
+            106,
+            189
+          ]
+        ],
+        "averagePrecision": 0.6242675883471582,
+        "brier": 0.2299133062867101
+      }
+    }
+  ],
+  "hybrid": {
+    "status": "Exploratory proxy evaluation",
+    "reviews": 617,
+    "contextReviews": 19518,
+    "batches": 142,
+    "threshold": 70,
+    "methods": [
+      {
+        "name": "ML only",
+        "metrics": {
+          "accuracy": 0.5235008103727715,
+          "precision": 0.5454545454545454,
+          "recall": 0.020338983050847456,
+          "f1": 0.0392156862745098,
+          "confusionMatrix": [
+            [
+              317,
+              5
+            ],
+            [
+              289,
+              6
+            ]
+          ],
+          "averagePrecision": 0.6242675883471582
+        }
+      },
+      {
+        "name": "Heuristics only",
+        "metrics": {
+          "accuracy": 0.513776337115073,
+          "precision": 0.3076923076923077,
+          "recall": 0.013559322033898305,
+          "f1": 0.025974025974025976,
+          "confusionMatrix": [
+            [
+              313,
+              9
+            ],
+            [
+              291,
+              4
+            ]
+          ],
+          "averagePrecision": 0.47720000935694257
+        }
+      },
+      {
+        "name": "65/35 hybrid",
+        "metrics": {
+          "accuracy": 0.5186385737439222,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "confusionMatrix": [
+            [
+              320,
+              2
+            ],
+            [
+              295,
+              0
+            ]
+          ],
+          "averagePrecision": 0.5977094865240162
+        }
+      }
+    ],
+    "hybridAt50": {
+      "accuracy": 0.5121555915721232,
+      "precision": 0.25,
+      "recall": 0.010169491525423728,
+      "f1": 0.019543973941368076,
+      "confusionMatrix": [
+        [
+          313,
+          9
+        ],
+        [
+          292,
+          3
+        ]
+      ],
+      "averagePrecision": 0.5977094865240162
+    },
+    "bandsByLabel": {
+      "Screened comparison reviewer": {
+        "Likely Genuine": 284,
+        "Uncertain": 36,
+        "Suspicious": 2
+      },
+      "Recruitment-linked reviewer": {
+        "Likely Genuine": 220,
+        "Uncertain": 75,
+        "Suspicious": 0
+      }
+    },
+    "limitations": "Reviewer screening and campaign timing helped define the proxies. Their association with heuristic scores can be circular. The release lacks review-level payment confirmations and verified purchase flags."
+  }
+}

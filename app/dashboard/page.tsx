@@ -1,11 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAnalysis } from "@/context/AnalysisContext";
-import { Review } from "@/types/review";
-import demoReviewsData from "@/data/demoReviews.json";
+import { screeningLabel } from "@/lib/screening";
+import { downloadReport, errorMessage } from "@/lib/api";
+import { AISummary } from "@/components/AISummary";
+import { LanguageBadge, LanguageCoveragePanel } from "@/components/ReviewLanguage";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   ShieldCheck,
   ShieldAlert,
@@ -17,28 +20,73 @@ import {
   Calendar,
   Sparkles,
   BarChart3,
-  TrendingDown,
   Info,
   ArrowUpRight,
-  Filter,
   Search,
-  RotateCcw,
   Inbox,
   ArrowRight,
 } from "lucide-react";
 
 export default function DashboardPage() {
+  return <Suspense fallback={<p role="status" className="px-4 py-16 text-center">Opening analysis…</p>}>
+    <DashboardSelection />
+  </Suspense>;
+}
+
+function DashboardSelection() {
+  const requestedId = useSearchParams().get("analysis");
+  return <DashboardContent key={requestedId ?? "active"} requestedId={requestedId} />;
+}
+
+function DashboardContent({ requestedId }: { requestedId: string | null }) {
   const router = useRouter();
-  const { analysisResult, startAnalysis } = useAnalysis();
+  const { analysisResult, status, error, openAnalysis } = useAnalysis();
   const [filterClass, setFilterClass] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [selectionError, setSelectionError] = useState("");
+  const activeId = analysisResult?.id;
+
+  useEffect(() => {
+    if (requestedId === null || requestedId === activeId) return;
+    const controller = new AbortController();
+    void openAnalysis(requestedId, controller.signal).catch((failure) => {
+      if (!controller.signal.aborted) setSelectionError(errorMessage(failure));
+    });
+    return () => controller.abort();
+  }, [activeId, openAnalysis, requestedId]);
+
+  const download = async (id: string, format: "csv" | "pdf") => {
+    setDownloading(true);
+    setReportError(null);
+    try {
+      await downloadReport(id, format);
+    } catch (failure) {
+      setReportError(errorMessage(failure));
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  if (requestedId !== null && requestedId !== activeId) {
+    if (selectionError) return <section className="mx-auto max-w-4xl space-y-3 px-4 py-16 text-center">
+      <h1 className="text-xl font-semibold">Analysis unavailable</h1>
+      <p role="alert" className="text-sm text-muted-foreground">{selectionError}</p>
+      <Link href="/history" className="font-semibold text-primary">Open analysis history</Link>
+    </section>;
+    return <p role="status" className="mx-auto max-w-4xl px-4 py-16 text-center">Opening the selected analysis…</p>;
+  }
+  if (status === "restoring") {
+    return <p role="status" className="mx-auto max-w-4xl px-4 py-16 text-center">Opening the active analysis…</p>;
+  }
 
   const handleLaunchDemoAnalysis = () => {
     router.push("/analyze?demo=1");
   };
 
   // Empty State if no analysis result is present
-  if (!analysisResult || analysisResult.totalReviews === 0) {
+  if (!analysisResult) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-20 text-center space-y-6">
         <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mx-auto text-muted-foreground">
@@ -47,7 +95,7 @@ export default function DashboardPage() {
         <div className="space-y-2">
           <h2 className="text-2xl font-bold text-foreground">No Analysis Available</h2>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            Run an analysis to generate a report.
+            {error || "Run an analysis or open a saved report from history."}
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
@@ -72,6 +120,14 @@ export default function DashboardPage() {
 
   // Extract all calculated values directly from the analysis engine result
   const {
+    id,
+    modelName,
+    modelDataset,
+    modelPositiveLabel,
+    provenance,
+    reviewAcquisition,
+    reviewArchive,
+    timeline,
     productName,
     marketplace,
     inputSource,
@@ -79,7 +135,7 @@ export default function DashboardPage() {
     totalReviews,
     analysisDate,
     trustScore,
-    trustStatus,
+    screening,
     originalRating,
     adjustedRating,
     classificationCounts,
@@ -93,12 +149,21 @@ export default function DashboardPage() {
   } = analysisResult;
 
   // Filter reviews for the table
+  const belowLabel = screeningLabel("Likely Genuine", screening);
+  const flaggedLabel = screeningLabel("Suspicious", screening);
+  const activeFilter = screening && filterClass === "uncertain" ? "all" : filterClass;
+  const verified = analyzedReviews.filter((review) => review.verified_purchase === true).length;
+  const knownPurchase = analyzedReviews.filter((review) => typeof review.verified_purchase === "boolean").length;
+  const timelineData = timeline.map((point) => ({
+    date: point.date, reviews: point.isAnomaly ? 0 : point.count, burst: point.isAnomaly ? point.count : 0,
+  }));
   const filteredReviews = analyzedReviews.filter((r) => {
     const matchesFilter =
-      filterClass === "all" ||
-      r.classification.toLowerCase().replace(" ", "-") === filterClass;
+      activeFilter === "all" ||
+      r.classification.toLowerCase().replace(" ", "-") === activeFilter;
     const matchesSearch =
       r.review_text.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      Boolean(r.translatedText?.toLowerCase().includes(searchQuery.toLowerCase())) ||
       r.review_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (r.reviewer_id && r.reviewer_id.toLowerCase().includes(searchQuery.toLowerCase()));
     return matchesFilter && matchesSearch;
@@ -111,7 +176,7 @@ export default function DashboardPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-              {inputSource || "Demo Product Analysis"}
+              {inputSource}
             </span>
             {isDemoDataset && (
               <span className="text-xs font-semibold px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
@@ -119,7 +184,7 @@ export default function DashboardPage() {
               </span>
             )}
             <span className="text-xs text-muted-foreground">
-              Marketplace: {marketplace || "Demo E-Commerce Dataset"}
+              Marketplace: {marketplace}
             </span>
             {totalReviews <= 5 && (
               <span className="text-xs font-semibold px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
@@ -128,14 +193,25 @@ export default function DashboardPage() {
             )}
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground mt-1.5">
-            {productName || "Demo Wireless Headphones X1"}
+            {productName}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Analyzed {totalReviews} reviews • Execution Date: {analysisDate}
+            Analyzed {totalReviews} reviews • {new Date(analysisDate).toLocaleString()}
           </p>
+          {provenance && <p className="text-xs text-muted-foreground mt-1">{provenance}</p>}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {id && <Link href={{ pathname: "/compare", query: { left: id } }}
+            className="px-4 py-2 rounded-md border border-border bg-card hover:bg-muted text-xs font-medium">
+            Compare product
+          </Link>}
+          {id && (["pdf", "csv"] as const).map((format) => (
+            <button key={format} type="button" disabled={downloading} onClick={() => void download(id, format)}
+              className="px-4 py-2 rounded-md border border-border bg-card hover:bg-muted text-xs font-medium disabled:opacity-50">
+              Download {format.toUpperCase()}
+            </button>
+          ))}
           <Link
             href="/analyze"
             className="px-4 py-2 rounded-md border border-border bg-card text-foreground hover:bg-muted text-xs font-medium transition-colors shadow-sm"
@@ -145,12 +221,65 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {reviewArchive && (
+        <section className="rounded-lg border border-border bg-card p-4 space-y-1 text-sm">
+          <h2 className="font-semibold">Historical Amazon.com review analysis</h2>
+          <p className="text-muted-foreground">
+            {analysisResult.languageCoverage?.received ?? totalReviews} reviews sampled from {reviewArchive.archivedReviewCount.toLocaleString()} usable archived reviews.
+            {" "}Sample review dates {reviewArchive.reviewDateFrom} to {reviewArchive.reviewDateThrough}.
+          </p>
+          <p className="text-muted-foreground">
+            Collection {reviewArchive.collectionPeriod} · Published {reviewArchive.release}
+          </p>
+          <p className="text-muted-foreground">Aggregate research results. Some reviews may overlap model training data.</p>
+          <div className="flex flex-wrap gap-3">
+            <a className="font-medium text-primary underline" href={reviewArchive.sourceUrl} target="_blank" rel="noreferrer">
+              {reviewArchive.sourceName}
+            </a>
+            <a className="font-medium text-primary underline" href={reviewArchive.productUrl} target="_blank" rel="noreferrer">
+              Open product URL
+            </a>
+          </div>
+        </section>
+      )}
+
+      {reviewAcquisition && (
+        <section className="rounded-lg border border-border bg-card p-4 space-y-1 text-sm">
+          <h2 className="font-semibold">Marketplace retrieval</h2>
+          <p className="text-muted-foreground">
+            {reviewAcquisition.retrievedCount} usable reviews from {reviewAcquisition.providerRows} provider rows ·
+            {" "}{reviewAcquisition.provider} · {new Date(reviewAcquisition.retrievedAt).toLocaleString()}
+            {reviewAcquisition.cacheHit && " · Reused authorized retrieval"}
+          </p>
+          {(reviewAcquisition.listingRating !== undefined || reviewAcquisition.listingReviewCount !== undefined || reviewAcquisition.listingPrice) && (
+            <p className="text-muted-foreground">
+              Marketplace listing
+              {reviewAcquisition.listingRating !== undefined && ` · ${reviewAcquisition.listingRating}/5`}
+              {reviewAcquisition.listingReviewCount !== undefined && ` · ${reviewAcquisition.listingReviewCount.toLocaleString()} listed reviews`}
+              {reviewAcquisition.listingPrice && ` · ${reviewAcquisition.listingPrice}`}
+            </p>
+          )}
+          <a href={reviewAcquisition.productUrl} target="_blank" rel="noreferrer"
+            className="font-medium text-primary underline">Open source product</a>
+        </section>
+      )}
+
+      {reportError && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{reportError}</p>}
+      <p className="text-xs text-muted-foreground">
+        {modelName}{modelDataset ? ` · ${modelDataset}` : ""}
+        {modelPositiveLabel ? ` · Positive label: ${modelPositiveLabel}` : ""}.
+        {screening
+          ? ` ML-only screening flags scores at or above ${screening.threshold}/100. Heuristics provide supplementary evidence.`
+          : " Historical result from the provisional 65/35 hybrid."}
+      </p>
+
       {/* Small Dataset Warning Banner */}
-      {totalReviews <= 5 && (
+      {totalReviews === 0 && <p className="rounded-lg border border-border bg-card p-4 text-sm">No reviews could be assessed. Check language coverage and review source details below.</p>}
+      {totalReviews > 0 && totalReviews <= 5 && (
         <div className="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 text-xs flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
-            <strong>Limited Review Volume:</strong> You are evaluating {totalReviews} review(s). Interpret results cautiously as robust temporal and reviewer baselines require larger datasets.
+            <strong>Small assessed sample.</strong> Temporal and reviewer patterns require more observations.
           </span>
         </div>
       )}
@@ -162,52 +291,44 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between pb-3 border-b border-border">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-5 h-5 text-primary" />
-              <span className="text-sm font-semibold text-foreground">Product Trust Score</span>
+              <span className="text-sm font-semibold text-foreground">Experimental Product Trust Score</span>
             </div>
-            <span
-              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded border ${
-                trustScore >= 80
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                  : trustScore >= 65
-                  ? "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
-                  : trustScore >= 45
-                  ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
-                  : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-              }`}
-            >
-              {trustStatus}
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded border bg-muted text-muted-foreground">
+              {trustScore === null ? "Unavailable" : screening ? "ML indicator" : "Historical indicator"}
             </span>
           </div>
 
           <div className="py-6 flex items-baseline justify-between">
             <div>
               <div className="text-5xl font-extrabold text-foreground tracking-tight">
-                {trustScore} <span className="text-lg font-normal text-muted-foreground">/ 100</span>
+                {trustScore?.toFixed(1) ?? "Unavailable"} {trustScore !== null && <span className="text-lg font-normal text-muted-foreground">/ 100</span>}
               </div>
               <p className="text-xs text-muted-foreground mt-2 max-w-xs leading-relaxed">
-                Composite trust indicator based on detected review patterns across {totalReviews} reviews.
+                {screening
+                  ? `100 minus the mean ML screening score across ${totalReviews} reviews.`
+                  : `Historical batch indicator based on ${totalReviews} reviews.`}
               </p>
             </div>
           </div>
 
           {/* Breakdown progress bar */}
           <div className="space-y-2 pt-3 border-t border-border">
-            <div className="flex justify-between text-xs text-muted-foreground font-medium">
+            <div className="flex flex-wrap gap-2 justify-between text-xs text-muted-foreground font-medium">
               <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                Likely Genuine ({classificationCounts.likelyGenuinePct}%)
+                {belowLabel} ({classificationCounts.likelyGenuinePct}%)
               </span>
-              <span className="text-amber-600 dark:text-amber-400 font-semibold">
+              {!screening && <span className="text-amber-600 dark:text-amber-400 font-semibold">
                 Uncertain ({classificationCounts.uncertainPct}%)
-              </span>
+              </span>}
               <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                Suspicious ({classificationCounts.suspiciousPct}%)
+                {flaggedLabel} ({classificationCounts.suspiciousPct}%)
               </span>
             </div>
             <div className="w-full h-2.5 rounded-full bg-muted flex overflow-hidden">
               <div
                 className="bg-emerald-500 h-full transition-all duration-500"
                 style={{ width: `${classificationCounts.likelyGenuinePct}%` }}
-                title={`Likely Genuine: ${classificationCounts.likelyGenuine} (${classificationCounts.likelyGenuinePct}%)`}
+                title={`${belowLabel}: ${classificationCounts.likelyGenuine} (${classificationCounts.likelyGenuinePct}%)`}
               />
               <div
                 className="bg-amber-500 h-full transition-all duration-500"
@@ -217,7 +338,7 @@ export default function DashboardPage() {
               <div
                 className="bg-rose-500 h-full transition-all duration-500"
                 style={{ width: `${classificationCounts.suspiciousPct}%` }}
-                title={`Suspicious: ${classificationCounts.suspicious} (${classificationCounts.suspiciousPct}%)`}
+                title={`${flaggedLabel}: ${classificationCounts.suspicious} (${classificationCounts.suspiciousPct}%)`}
               />
             </div>
           </div>
@@ -233,17 +354,19 @@ export default function DashboardPage() {
             </div>
             <div className="flex items-baseline gap-3 pt-1">
               <div className="text-3xl font-bold text-foreground">
-                {adjustedRating} <span className="text-xs text-muted-foreground">/ 5.0</span>
+                {adjustedRating === null ? "Unavailable" : `${adjustedRating.toFixed(2)} / 5`}
               </div>
-              <div className="text-xs text-muted-foreground line-through">
-                Orig: {originalRating} / 5.0
+              <div className="text-xs text-muted-foreground">
+                Original {originalRating === null ? "unavailable" : `${originalRating.toFixed(2)} / 5`}
               </div>
             </div>
             <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
-              Estimated Adjusted Rating
+              Experimental Adjusted Rating
             </div>
             <p className="text-[11px] text-muted-foreground pt-1 border-t border-border">
-              Estimated rating after discounting reviews with higher anomaly/suspicion scores.
+              {screening
+                ? `Mean rating of the ${classificationCounts.likelyGenuine} reviews below the screening cutoff.`
+                : "Mean rating within the historical Likely Genuine band."}
             </p>
           </div>
 
@@ -253,24 +376,24 @@ export default function DashboardPage() {
               <span>Review Classification</span>
               <FileCheck className="w-4 h-4 text-primary" />
             </div>
-            <div className="grid grid-cols-3 gap-2 pt-2 text-center">
+            <div className={`grid ${screening ? "grid-cols-2" : "grid-cols-3"} gap-2 pt-2 text-center`}>
               <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20">
                 <div className="text-base font-bold text-emerald-600 dark:text-emerald-400">
                   {classificationCounts.likelyGenuine}
                 </div>
-                <div className="text-[10px] text-muted-foreground font-medium">Genuine</div>
+                <div className="text-[10px] text-muted-foreground font-medium">{belowLabel}</div>
               </div>
-              <div className="p-2 rounded bg-amber-500/10 border border-amber-500/20">
+              {!screening && <div className="p-2 rounded bg-amber-500/10 border border-amber-500/20">
                 <div className="text-base font-bold text-amber-600 dark:text-amber-400">
                   {classificationCounts.uncertain}
                 </div>
                 <div className="text-[10px] text-muted-foreground font-medium">Uncertain</div>
-              </div>
+              </div>}
               <div className="p-2 rounded bg-rose-500/10 border border-rose-500/20">
                 <div className="text-base font-bold text-rose-600 dark:text-rose-400">
                   {classificationCounts.suspicious}
                 </div>
-                <div className="text-[10px] text-muted-foreground font-medium">Suspicious</div>
+                <div className="text-[10px] text-muted-foreground font-medium">{flaggedLabel}</div>
               </div>
             </div>
           </div>
@@ -304,28 +427,44 @@ export default function DashboardPage() {
               <Users className="w-4 h-4 text-primary" />
             </div>
             <div className="text-3xl font-bold text-foreground pt-1">
-              {totalReviews} <span className="text-xs text-muted-foreground">Total Reviews</span>
+              {totalReviews} <span className="text-xs text-muted-foreground">Assessed reviews</span>
             </div>
             <div className="text-[11px] text-muted-foreground pt-1 border-t border-border flex items-center justify-between">
-              <span>Verified Purchases:</span>
+              <span>Reported verified purchases</span>
               <span className="font-semibold text-foreground">
-                {Math.round(
-                  (analyzedReviews.filter((r) => r.verified_purchase !== false).length /
-                    (totalReviews || 1)) *
-                    100
-                )}%
+                {knownPurchase ? `${verified} of ${knownPurchase} known` : "Unavailable"}
               </span>
             </div>
           </div>
         </div>
       </div>
 
+      {id && <AISummary key={id} path={`analyses/${encodeURIComponent(id)}/ai-summary`} />}
+      {analysisResult.languageCoverage && <LanguageCoveragePanel coverage={analysisResult.languageCoverage} />}
+      {!!analysisResult.unassessedReviews?.length && (
+        <details className="space-y-3 rounded-lg border border-border bg-card p-4">
+          <summary className="cursor-pointer font-semibold">Unassessed reviews ({analysisResult.unassessedReviews.length})</summary>
+          <ul className="divide-y divide-border">
+            {analysisResult.unassessedReviews.map((review) => (
+              <li key={review.review_id} className="space-y-1 py-2">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <Link className="font-semibold text-primary hover:underline" href={`/review/${encodeURIComponent(review.review_id)}`}>{review.review_id}</Link>
+                  <LanguageBadge processing={review.languageProcessing} />
+                </div>
+                <p className="truncate text-sm" lang={review.languageProcessing.language}>{review.review_text}</p>
+                <p className="text-xs text-muted-foreground">{review.languageProcessing.reason}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
       {/* SUSPICIOUS PATTERN KPI CARDS */}
       <div>
         <div className="mb-4">
           <h2 className="text-base font-semibold text-foreground">Suspicious Pattern Summary</h2>
           <p className="text-xs text-muted-foreground">
-            Real calculated metric counts across all 6 heuristic detection dimensions.
+            Counts show observed supplementary signals. Coverage depends on the review data.
           </p>
         </div>
 
@@ -403,7 +542,7 @@ export default function DashboardPage() {
       {/* RATING DISTRIBUTION & TOPIC KEYWORDS */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Star Rating Distribution */}
-        <div className="lg:col-span-6 bg-card border border-border rounded-lg p-5 shadow-sm space-y-4">
+        <div className={`${reviewArchive ? "lg:col-span-12" : "lg:col-span-6"} bg-card border border-border rounded-lg p-5 shadow-sm space-y-4`}>
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-foreground">Rating Distribution</h3>
             <span className="text-xs text-muted-foreground">5-Star Breakdown</span>
@@ -428,7 +567,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Extracted Topic Keywords */}
-        <div className="lg:col-span-6 bg-card border border-border rounded-lg p-5 shadow-sm space-y-4">
+        {!reviewArchive && <div className="lg:col-span-6 bg-card border border-border rounded-lg p-5 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-foreground">Extracted Review Topics</h3>
             <span className="text-xs text-muted-foreground">Calculated Keyword Frequency</span>
@@ -477,10 +616,36 @@ export default function DashboardPage() {
               </div>
             </div>
           </div>
-        </div>
+        </div>}
       </div>
 
-      {/* REVIEWS REQUIRING ATTENTION (UPDATED SECTION HEADER) */}
+      <section className="bg-card border border-border rounded-lg p-5 space-y-3 min-w-0">
+        <div>
+          <h2 className="text-base font-semibold">Review timeline</h2>
+          <p className="text-xs text-muted-foreground">
+            {timeline.length
+              ? "Counts use supplied dates. Amber marks days flagged by the burst heuristic."
+              : "No review dates were supplied."}
+          </p>
+        </div>
+        {timeline.length > 0 && (
+          <div className="h-56 min-w-0">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={timelineData} margin={{ left: -20, right: 8 }}>
+                <CartesianGrid vertical={false} stroke="var(--border)" />
+                <XAxis dataKey="date" minTickGap={30} tick={{ fontSize: 10 }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
+                <Tooltip contentStyle={{ background: "var(--card)", color: "var(--foreground)" }} />
+                <Bar name="Dated reviews" dataKey="reviews" stackId="volume" fill="#2563eb" />
+                <Bar name="Burst-associated" dataKey="burst" stackId="volume" fill="#d97706" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </section>
+
+      {/* REVIEWS REQUIRING ATTENTION */}
+      {!reviewArchive && <>
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
@@ -494,13 +659,13 @@ export default function DashboardPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {topSuspiciousReviews.length === 0 ? (
             <div className="col-span-full p-6 text-center text-xs text-muted-foreground bg-card border border-border rounded-lg">
-              No elevated anomaly signals detected in this review batch.
+              No reviews reached the screening cutoff.
             </div>
           ) : (
             topSuspiciousReviews.map((item) => (
-              <div
+              <Link
                 key={item.review_id}
-                onClick={() => router.push(`/review/${item.review_id}`)}
+                href={`/review/${encodeURIComponent(item.review_id)}`}
                 className="bg-card border border-border hover:border-primary/60 rounded-lg p-4 shadow-sm cursor-pointer transition-all hover:-translate-y-0.5 space-y-3 flex flex-col justify-between"
               >
                 <div className="space-y-2">
@@ -513,7 +678,7 @@ export default function DashboardPage() {
                           : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
                       }`}
                     >
-                      Suspicion: {item.suspicionScore}/100 ({item.classification})
+                      {item.suspicionScore.toFixed(1)}/100 · {screeningLabel(item.classification, screening)}
                     </span>
                   </div>
                   <p className="text-xs text-foreground line-clamp-3 font-normal leading-relaxed">
@@ -524,13 +689,13 @@ export default function DashboardPage() {
                 <div className="pt-3 border-t border-border space-y-2">
                   <div className="text-[11px] text-muted-foreground flex items-center justify-between">
                     <span>Rating: {"⭐".repeat(item.rating)} ({item.rating}/5)</span>
-                    <span>Date: {item.review_date}</span>
+                    <span>Date: {item.review_date || "Unavailable"}</span>
                   </div>
                   <div className="text-[11px] text-rose-600 dark:text-rose-400 font-medium line-clamp-1">
                     • {item.mainReasons[0] || "Anomaly indicator detected"}
                   </div>
                 </div>
-              </div>
+              </Link>
             ))
           )}
         </div>
@@ -552,7 +717,7 @@ export default function DashboardPage() {
               <button
                 onClick={() => setFilterClass("all")}
                 className={`px-2.5 py-1 rounded transition-colors ${
-                  filterClass === "all"
+                  activeFilter === "all"
                     ? "bg-card text-foreground font-semibold shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
@@ -567,9 +732,9 @@ export default function DashboardPage() {
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Likely Genuine ({classificationCounts.likelyGenuine})
+                {belowLabel} ({classificationCounts.likelyGenuine})
               </button>
-              <button
+              {!screening && <button
                 onClick={() => setFilterClass("uncertain")}
                 className={`px-2.5 py-1 rounded transition-colors ${
                   filterClass === "uncertain"
@@ -578,7 +743,7 @@ export default function DashboardPage() {
                 }`}
               >
                 Uncertain ({classificationCounts.uncertain})
-              </button>
+              </button>}
               <button
                 onClick={() => setFilterClass("suspicious")}
                 className={`px-2.5 py-1 rounded transition-colors ${
@@ -587,7 +752,7 @@ export default function DashboardPage() {
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Suspicious ({classificationCounts.suspicious})
+                {flaggedLabel} ({classificationCounts.suspicious})
               </button>
             </div>
 
@@ -631,10 +796,12 @@ export default function DashboardPage() {
                 filteredReviews.map((rev) => (
                   <tr
                     key={rev.review_id}
-                    onClick={() => router.push(`/review/${rev.review_id}`)}
-                    className="hover:bg-muted/40 cursor-pointer transition-colors"
+                    className="hover:bg-muted/40 transition-colors"
                   >
-                    <td className="px-4 py-3 font-mono text-muted-foreground">{rev.review_id}</td>
+                    <td className="space-y-1 px-4 py-3 text-muted-foreground">
+                      <div className="font-mono">{rev.review_id}</div>
+                      <LanguageBadge processing={rev.languageProcessing} />
+                    </td>
                     <td className="px-4 py-3 max-w-xs truncate text-foreground font-medium">
                       {rev.review_text}
                     </td>
@@ -655,7 +822,7 @@ export default function DashboardPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 font-mono font-semibold">
-                      {rev.suspicionScore} / 100
+                      {rev.suspicionScore.toFixed(1)} / 100
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <span
@@ -667,17 +834,18 @@ export default function DashboardPage() {
                             : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
                         }`}
                       >
-                        {rev.classification}
+                        {screeningLabel(rev.classification, screening)}
                       </span>
                     </td>
                     <td className="px-4 py-3 max-w-xs truncate text-muted-foreground">
-                      {rev.mainReasons[0] || "Authentic customer feedback"}
+                      {rev.mainReasons[0] || "No heuristic explanation available"}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <span className="text-primary hover:underline font-medium inline-flex items-center gap-0.5">
+                      <Link href={`/review/${encodeURIComponent(rev.review_id)}`}
+                        className="text-primary hover:underline font-medium inline-flex items-center gap-0.5">
                         Inspect
                         <ArrowUpRight className="w-3 h-3" />
-                      </span>
+                      </Link>
                     </td>
                   </tr>
                 ))
@@ -687,6 +855,7 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      </>}
       {/* EXPLANATION PANEL */}
       <div className="p-6 rounded-lg bg-card border border-border shadow-sm space-y-3">
         <div className="flex items-center gap-2">
@@ -694,10 +863,14 @@ export default function DashboardPage() {
           <h3 className="text-sm font-semibold text-foreground">How this score is calculated</h3>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          The prototype heuristic score evaluates multi-signal criteria including textual similarity (n-gram Jaccard index), sentiment polarity vs star rating consistency, review temporal burstiness, and reviewer posting frequency.
+          {screening
+            ? "The trust score and adjusted rating summarize the submitted reviews. They are experimental indicators. A review below the cutoff can still be deceptive."
+            : "The historical trust score subtracts 60% of mean hybrid suspicion and 40 times the fraction classified as Suspicious from 100."}
         </p>
         <p className="text-[11px] text-muted-foreground italic">
-          Note: This prototype heuristic score serves as a deterministic decision-support indicator. Research machine learning models (TF-IDF + Scikit-Learn classifiers) will be evaluated and trained in Phase 2 of the project.
+          {screening
+            ? "Decisions use the unrounded ML score. Missing metadata can limit heuristic evidence."
+            : "The historical bands are 0–39 Likely Genuine, 40–69 Uncertain and 70–100 Suspicious."}
         </p>
       </div>
     </div>

@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { analyzeReviews } from "../lib/analysis/analyzeReviews.ts";
+import analyzeReviewsModule from "../lib/analysis/analyzeReviews.ts";
+
+const { analyzeReviews } = analyzeReviewsModule;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

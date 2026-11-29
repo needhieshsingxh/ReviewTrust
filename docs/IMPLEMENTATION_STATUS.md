@@ -1,0 +1,291 @@
+# Implementation status
+
+## 1. Prototype inspection
+
+Reviewed the App Router input, processing and results pages, the React analysis context, the TypeScript result contract, and the heuristic modules. The prototype ran scoring in the browser, stored the current analysis in session storage, and offered a synthetic demonstration dataset. Live URL intake, trained inference and persistent history were absent.
+
+Baseline `npm run build` failed because the installed dependencies lacked the Linux Next.js compiler. Python 3.12.3 was available without pip. The Docker CLI could not access its daemon. Dependency and corpus setup are in progress.
+
+## 2. Heuristic port and input validation
+
+Added the Python heuristic engine, lexicons and TypeScript oracle. Missing dates are excluded from timeline baselines, missing reviewer IDs are unavailable, and a reviewer with undated records has no posting-velocity estimate. Six focused intake and missing-data cases passed. Full prototype parity is tracked in the final verification below.
+
+## 3. Supervised training
+
+Installed the pinned Python dependencies in an isolated Python 3.12 environment and ran `python -m backend.train --dataset /tmp/reviewtrust/fredy.zip`. Training finished successfully with 1,596 of 1,600 reviews after deduplication and three hotel-disjoint splits. Linear SVM was selected by validation F1 of 0.8896. Its held-out test accuracy was 0.8495 and its test F1 was 0.8481. The run generated a loadable joblib bundle and a metrics JSON file. Direct inference returned a calibrated ML score from the bundle. Empty input yielded unavailable trust and adjusted-rating values.
+
+## 4. FastAPI, MongoDB and reports
+
+Implemented manual, CSV, demonstration and permitted marketplace input. Added analysis persistence, token-scoped listing and retrieval, evaluation and report endpoints. Ran `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27027 python -m unittest discover -s backend/tests -v` against a real local MongoDB 4.4.29 instance. All 10 tests passed. The integration tests covered model inference, the score formula, unavailable scores for empty input, both marketplace parsers and snapshot paths, authorization isolation, persistence across API restarts and report output. The host CPU lacks AVX, so this verification used MongoDB 4.4 in a temporary localhost-only environment. There is no live marketplace connector or supplied production snapshot.
+
+## 5. Next.js integration
+
+Connected the existing input, dashboard and review detail screens to FastAPI through a typed result mapping. Added browser history, exports, evaluation and a Recharts timeline. Preserved the TypeScript heuristic engine as a regression reference. `npm run test:engine` passed 9/9, `npm run test:consistency` passed, and `node --import tsx scripts/verifyTestCases.mjs` passed all 10 controlled cases. The Python parity test matched individual signals and scores for all 169 prototype reviews as well as the timeline and topic lists. `npx --no-install tsc --noEmit` passed. Browser and final clean-build checks are tracked below.
+
+## Changed files
+
+| Area | Files |
+| --- | --- |
+| Training and backend | `backend/train.py`, `backend/requirements.txt`, `backend/heuristics.py`, `backend/lexicons.py`, `backend/schemas.py`, `backend/intake.py`, `backend/pipeline.py`, `backend/main.py`, `backend/reports.py` |
+| Application | `app/analyze/page.tsx`, `app/processing/page.tsx`, `app/dashboard/page.tsx`, `app/review/[id]/page.tsx`, `app/history/page.tsx`, `app/evaluation/page.tsx`, `app/page.tsx`, `app/layout.tsx`, `components/Navbar.tsx`, `components/Footer.tsx` |
+| Frontend integration | `lib/api.ts`, `context/AnalysisContext.tsx`, `types/analysis.ts`, `types/review.ts`, `next.config.mjs`, `package.json`, `package-lock.json` |
+| Tests | `backend/tests/test_api.py`, `backend/tests/test_heuristics.py`, `backend/tests/test_intake.py`, `scripts/heuristicReference.mjs`, `scripts/testEngine.mjs`, `scripts/testConsistency.mjs`, `scripts/verifyTestCases.mjs`, `scripts/testLiveServer.mjs` |
+| Reproducibility | `.gitignore`, `README.md`, `docs/RESEARCH.md`, `docs/EVALUATION_RESULTS.json`, `docs/IMPLEMENTATION_STATUS.md` |
+
+## 6. Final verification
+
+- Re-trained with the pinned corpus archive and compared the generated report with `cmp docs/EVALUATION_RESULTS.json /tmp/reviewtrust/reproduced.json`. The files matched byte for byte.
+- Ran `npm ci` from the lockfile in a fresh source copy and built with `npm run build`. Compilation, type checking and page generation passed on Next.js 14.2.35. The initial workspace install failure came from restricted esbuild process execution. A clean isolated install succeeded and the workspace dependencies were restored.
+- Ran `node scripts/testLiveServer.mjs` against the production build. All seven application routes, the FastAPI proxy, trained evaluation and unauthenticated history rejection passed.
+- Verified the production workflow in headless Chrome. Manual input, review explanations, reload, both report downloads, history and a second isolated browser session passed. CSV upload preserved quoted multiline text and rendered the timeline. Both marketplace URL forms used attached review fixtures and retained input on a missing-source error. The 169-review demo, evaluation split selector and mobile checks at 375 px passed.
+- Extracted text from the browser-downloaded PDF with `pdftotext` and verified the report heading, input source and ratings.
+
+Live retrieval from Amazon and Flipkart remains unavailable. URL analysis is verified with configured and uploaded fixtures. Marketplace accuracy, the hybrid weights and fraud attribution remain outside the measured experiment.
+
+## Final research validation
+
+### Source audit and reproduction
+
+- Downloaded the authors' March 2026 Amazon CSV ZIP and verified its SHA-256. Inspected Salminen's public OSF file and CC BY 4.0 deposit metadata. The indexed Kaggle source returned HTTP 404 from both the listing and archive requests, so its upstream licensing and label generation could not be verified.
+- Preserved the Ott artifact, trainer and reference JSON. The artifact SHA-256 remains `94c1c74dfa9efadcede1fddaa83537231938db61dcbe27ec4d6c5aba89a1575c`. `cmp backend/artifacts/model.json docs/EVALUATION_RESULTS.json` passed.
+- Trained from the author-hosted Amazon archive and the preserved Ott bundle. Repeated training after adding source and partition membership digests. The final reproduction used `OPENBLAS_NUM_THREADS=1 python -m backend.train_amazon --dataset backend/datasets/amazon-2026.csv.zip --ott-dataset backend/datasets/ott-v1.4.zip --output /tmp/reviewtrust/validation/amazon-verification.joblib`. Both the candidate artifact report and the final reproduction matched `docs/AMAZON_EVALUATION_RESULTS.json` byte for byte.
+- The data audit found no screened five-star comparison reviews after observed campaign onset. The final protocol matched same-ASIN, same-rating positives to earlier screened comparisons. Neither one-class cohort attempt fitted or evaluated any classifier. The final matched cohort yielded 1,716 training, 555 validation and 617 test reviews after author isolation.
+
+### Measured outcomes and acceptance
+
+- The deployed Logistic Regression scored 57.35% Amazon validation AP, compared with 49.48% for the Ott SVM and 47.39% for Dummy. On the same 617 held-out Amazon reviews, the product model's accuracy and F1 were 61.75% and 61.56%, versus 52.19% and 36.83% for Ott. The original hotel holdout stays intact.
+- The app's 65/35 hybrid was evaluated on the same proxy labels. At cutoff 70 it measured zero recall with two false positives. At cutoff 50 it measured 1.95% F1. These findings do not establish fraud detection performance. The release lacks independent per-review payment confirmation.
+- Reviewed official Amazon and Flipkart routes and third-party review provider documentation, credentials and pricing. The project still lacks a permitted, credentialed, verified live review feed. The current fixture and authorized CSV paths remain available. [Full source, methods and provider assessment](RESEARCH.md)
+
+### Regression checks
+
+| Check | Observed outcome |
+| --- | --- |
+| `npm run test:engine` | 9/9 passed |
+| `npm run test:consistency` | Passed |
+| `node --import tsx scripts/verifyTestCases.mjs` | 10/10 passed |
+| `npx --no-install tsc --noEmit` | Passed |
+| `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27027 python -m unittest discover -s backend/tests -v` | 13/13 passed against real MongoDB, including the pinned baseline regressions and active Amazon integration. |
+| `npm run build` | Next.js production compilation, type check and page generation passed. |
+| `REVIEWTRUST_TEST_ORIGIN=http://127.0.0.1:3001 node scripts/testLiveServer.mjs` | Seven routes, evaluation API, proxy and private history rejection passed. |
+| Headless Chrome production smoke | Passed manual, CSV and both marketplace fixture flows, report downloads, history isolation, reload, demo analytics, the Amazon/Ott study switch, cross-domain and hybrid tables, and a 375 px layout. |
+| Browser-downloaded PDF | Extracted text confirmed Logistic Regression, the Hollenbeck corpus and the recruitment-linked model label. |
+
+### Files changed in the research phase
+
+- Training, deployment and provenance. `backend/train_amazon.py`, `backend/main.py`, `backend/pipeline.py`, `backend/reports.py`
+- UI and API types. `app/evaluation/page.tsx`, `app/dashboard/page.tsx`, `app/review/[id]/page.tsx`, `lib/api.ts`, `types/analysis.ts`
+- Tests. `backend/tests/test_api.py`, `backend/tests/test_research.py`
+- Research and reproduction. `README.md`, `docs/RESEARCH.md`, `docs/AMAZON_EVALUATION_RESULTS.json`, `docs/IMPLEMENTATION_STATUS.md`
+
+**Acceptance** The academic research demonstration and reproducibility checks pass. Production fraud claims and live marketplace intake remain unvalidated.
+
+## Screening correction and release preparation
+
+### Research results
+
+- Preserved the original Amazon and Ott archives, fitted artifacts and published evaluation JSON. The historical Amazon confusion matrix at cutoff 70 is still `[[320, 2], [295, 0]]`.
+- On the locked Amazon validation partition, the original fusion showed one true positive and no false positives. Of 263 recruitment-linked validation reviews, 223 had zero observed heuristic points. The original formula caps such reviews at 65.
+- Selected ML only at 49 using validation F1 with the precision of ML at 50 as the floor. Validation precision was 54.62%, recall 71.86%, F1 62.07% and AP 57.35%. The learned fusion had higher point estimates, and its paired AP improvement interval included zero. The prior Amazon holdout was excluded from fitting and selection.
+- On 1,361 untouched external Prolific smartphone reviews, the frozen rule measured 48.90% precision, 58.15% recall, 53.13% F1 and 48.96% AP. The instructed-writing task and the matched Amazon reviewer-proxy task have different targets. No independent marketplace verification set was available. [Complete study and trade-off](RESEARCH.md#screening-correction-and-release-decision)
+
+### Files changed in this phase
+
+| Area | Files |
+| --- | --- |
+| Selection and external check | `backend/train_screening.py`, `backend/evaluate_screening_external.py`, `docs/SCREENING_EVALUATION_RESULTS.json` |
+| Screening, evidence and reporting | `backend/screening.py`, `backend/pipeline.py`, `backend/main.py`, `backend/heuristics.py`, `backend/reports.py` |
+| Interface and data contract | `app/page.tsx`, `app/analyze/page.tsx`, `app/dashboard/page.tsx`, `app/review/[id]/page.tsx`, `app/history/page.tsx`, `app/evaluation/page.tsx`, `lib/api.ts`, `lib/screening.ts`, `types/analysis.ts` |
+| Tests and release documentation | `backend/tests/test_api.py`, `backend/tests/test_research.py`, `backend/tests/test_screening.py`, `.gitignore`, `README.md`, `docs/RESEARCH.md`, `docs/IMPLEMENTATION_STATUS.md` |
+
+### Release checklist
+
+- [x] Verify the preserved Amazon and Ott artifacts by SHA-256 and match their evaluation JSON against the baseline files with `cmp`.
+- [x] Reconstruct the locked Amazon train and validation membership. Keep the inspected holdout out of fitting and selection.
+- [x] Record the fixed external transfer results, provenance, SHA-256 and limited label scope.
+- [x] Repeat the documented `backend.train_screening` and `backend.evaluate_screening_external` commands. `cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduced.json` passed byte for byte.
+- [x] Check the exact 49 cutoff, unrounded decisions, missing-evidence display, experimental indicators and historical report exports. All 16 backend tests passed with `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27027 python -m unittest discover -s backend/tests -v`.
+- [x] Run `npm run test:engine` (9/9), `npm run test:consistency`, `node --import tsx scripts/verifyTestCases.mjs` (10/10), and `npx --no-install tsc --noEmit`. All passed.
+- [x] Audit the 40 Git index paths, 28 unignored new paths and 40 historical blobs reachable at verification. The audit found no excluded paths and no matches for the checked AWS, GitHub, OpenAI, Slack, MongoDB credential, private key or literal bearer-token patterns. Confirmed the raw research corpora, trained artifacts, snapshots, environment files and generated dependencies are ignored. `data/demoReviews.json` is the bundled synthetic demo and the only bundled review corpus.
+- [x] Run `npm run build` from a clean source copy, then `REVIEWTRUST_TEST_ORIGIN=http://127.0.0.1:3002 node scripts/testLiveServer.mjs`. Build, type checking, route smoke checks, API proxy and private-history rejection passed.
+- [x] Run desktop and 375 px Chrome checks against the production build. Manual and CSV analysis, both fixture and authorized marketplace intake flows, genuine legacy result replay, history isolation, explanations, CSV/PDF downloads, the frozen transfer table, cutoff comparison and baseline switching passed. PDF text extraction confirmed the experimental labels, cutoff and unavailable evidence.
+- [ ] Establish independent verification against paid marketplace reviews before making field-accuracy or product-reliability claims.
+- [ ] Obtain authorized, verified live Amazon or Flipkart review access before offering automatic marketplace retrieval. Curated fixtures and authorized CSVs remain the supported paths.
+
+**Release status** Academic demonstration checks passed. Independent marketplace validation and live retrieval remain open.
+
+## Apify URL analysis
+
+### Provider validation
+
+- Authenticated the local Apify token without printing it. Both Store actors were accessible for metadata. Apify's schema endpoint accepted a 20-review Amazon India input on build `1.1.9` and a 20-review Flipkart input on build `1.3.14`, with HTTP 200 and `valid: true` for both. This validation executes no Actor.
+- Reviewed the actors' documented inputs, outputs and pricing and assessed alternative providers. The public Amazon actor is configured with a pinned build and direct requests, pending authorized use. The public Flipkart actor reads a route restricted by Flipkart. The Flipkart adapter requires a licensed feed through a private Apify task. The local configuration had an Apify token and no market authorization or licensed task IDs. [Provider assessment](RESEARCH.md#apify-marketplace-integration)
+
+### Implementation
+
+- Added URL normalization, a restricted server-side Apify client, a submit/status API, MongoDB job progress, per-run spending limits, atomic daily budget reservations and optional owner-scoped reuse. The new job runs the released Amazon Logistic Regression model at 49 and saves results only after successful review normalization and inference. The existing fixture, authorized CSV, manual, history and report paths remain usable.
+- Made automatic retrieval the default Product URL mode. The desktop and mobile UI show provider progress, usable review count, retrieval time, source link and listing metadata when available. CSV and PDF exports record live retrieval provenance. Live failures surface the provider error and never invoke the offline input paths.
+- Backend files `backend/apify_reviews.py`, `backend/acquisition_jobs.py`, `backend/intake.py`, `backend/main.py`, `backend/reports.py`, `backend/requirements.txt` and `backend/tests/test_live_marketplace.py`. Frontend files `app/analyze/page.tsx`, `app/dashboard/page.tsx`, `context/AnalysisContext.tsx`, `lib/api.ts` and `types/analysis.ts`. Documentation `README.md`, `docs/RESEARCH.md` and this log.
+
+### Verification
+
+| Check | Outcome |
+| --- | --- |
+| `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27027 python -m unittest discover -s backend/tests -v` | 23 passed on real localhost MongoDB 4.4.29. New tests use mock Apify HTTP responses and the existing fitted model. They cover both marketplace routes, cost/row caps, concurrent reservations, input and metadata validation, privacy, cache reuse, no-results, failures, timeout, reports and history. |
+| `npm run test:engine`, `npm run test:consistency`, `node --import tsx scripts/verifyTestCases.mjs` | 9/9 engine tests, all consistency assertions and all 10 controlled data cases passed. |
+| `npx --no-install tsc --noEmit` and `npm run build` | Typecheck and clean build from `npm ci` in a temporary source copy passed. |
+| `REVIEWTRUST_TEST_ORIGIN=http://127.0.0.1:3003 node scripts/testLiveServer.mjs` | All 7 frontend routes, API health, evaluation and protected history passed on the production frontend. |
+| Desktop and 375 px Chrome against the production frontend | Both URL-to-dashboard routes passed with mocked Apify HTTP responses, real screening and MongoDB. Each mocked run delivered 4 rows and screened 2 after validation and deduplication. Verified progress, listing and source details, cutoff 49, review detail, reload, and no-results handling without fallback. Desktop also passed both report downloads, manual and standalone CSV intake, both marketplace snapshot and attached CSV paths, private history and evaluation switching. |
+| Backend started with the local `.env` and no authorized source configured | Two URL inputs per marketplace returned the authorized-source error, HTTP 503, before any outbound provider call. History remained empty. |
+| Release file audit | `git diff --check` passed. The exact local Apify token was absent from audited Git candidate files and browser bundles. Environment files, raw research inputs, fitted artifacts, snapshots and generated dependencies remain ignored. Both saved model SHA-256 digests and the reproduced screening results matched the existing artifacts. |
+
+**Live acceptance remains open.** Paid runs launched 0. Real reviews retrieved 0 on Amazon India and 0 on Flipkart. Apify charges incurred by these checks US$0.00. The outstanding acceptance test is a 20-review-capped real provider run across unrelated products on each marketplace, with its saved review count and charge checked against Apify Console. Amazon India needs confirmed authorization and a functioning Actor or a licensed replacement. Flipkart needs a permitted review feed deployed as an Apify task.
+
+### Alternative provider investigation
+
+- On 28 November 2026, authenticated Apify metadata checks returned HTTP 200 for W3 Amazon India and Smart Albatross Flipkart. The builds were `0.1.16` and `1.0.3`, respectively. Both listings were available without a maintenance label. DataBlue Amazon and Flipkart review endpoints responded with HTTP 401 and Scrappa Flipkart with HTTP 402 when probed without a product or credential.
+- The local configuration contains a working Apify token and no licensed source task IDs, DataBlue key, or Scrappa key. The public terms examined did not establish the necessary permission to collect and reuse reviews for the specific workflow. Scrappa's published application-use grant covers lawfully obtained data and leaves upstream rights separate. [Provider contracts, pricing, and exact access routes](RESEARCH.md#alternative-live-review-providers)
+- No product retrievals were started. No provider run IDs issued, zero real review rows collected, and zero charges incurred. Real text, rating and product matching and the live Chrome flow remain unverified. The two documentation files were updated. No application or model changes were made.
+
+## Account authentication and private history
+
+FastAPI owns password registration and login, optional Google OIDC, opaque server-issued sessions, and authorization. Next.js uses its existing same-origin API rewrite. MongoDB enforces unique account email and Google subject, stores Argon2id password hashes and hashed session tokens, and expires session, OAuth and request-limit records. Unsafe API calls validate the exact configured browser origin. Login rotates the current session, logout revokes it, and request-time expiry checks are independent of TTL cleanup. HTTPS uses a Secure host-prefixed cookie. Password registration validates address syntax and uses the address as a sign-in identifier. Email confirmation and recovery mail are outside this milestone.
+
+All new analysis documents and marketplace jobs use the authenticated account ID. Search, marketplace and UTC date filters, report reopening and downloads, individual deletion, cross-page selection, bulk deletion and confirmed Clear All History are available. MongoDB deletion removes the analysis document and embedded review data. In-flight jobs can create a result after an account clears completed history. A completed job can only be reopened while its saved result is present. Earlier anonymous history is preserved in MongoDB and can move only through the signed-in profile's explicit token-possession claim. Interrupted transfers can be retried by the same claiming account.
+
+| Check | Actual outcome |
+| --- | --- |
+| `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27027 python -m unittest discover -s backend/tests -v` | 28 passed against loopback MongoDB. Covered account isolation, forged and expired sessions, Origin enforcement, throttling, legacy claims, all delete scopes, Google callback and existing research and acquisition regressions. The Google test uses a locally signed ID token and mocked Google transport. |
+| `npm run test:engine`, `npm run test:consistency`, `node --import tsx scripts/verifyTestCases.mjs` | 9/9 engine tests, all consistency assertions, and 10/10 controlled data cases passed. |
+| `npx --no-install tsc --noEmit`, `npm run build` | Passed. Production build ran from an isolated source copy with the existing locked dependencies. |
+| `REVIEWTRUST_TEST_ORIGIN=http://127.0.0.1:3005 node scripts/testLiveServer.mjs` | All ten application routes, the session and evaluation API reads, and the anonymous history denial passed through the Next.js rewrite. |
+| Desktop and 375 px Chrome | Two separately registered accounts remained isolated for read, PDF, and deletion. Verified persistent HttpOnly cookie, mobile logout and login, account profile, history search, marketplace filter, reopen, both report downloads, cancel and confirm, individual delete, bulk delete and clear all. Existing manual, CSV, marketplace snapshot and authorized attachment workflows passed. Both automatic marketplace paths passed with mocked Apify transport, real inference, and real MongoDB. |
+| Dependency and artifact checks | `pip check` and `git diff --check` passed. Both fitted model digests match the prior milestone, and the existing reproduced screening results match the saved research JSON. |
+
+**Files changed.** Backend `backend/auth.py`, `backend/google_login.py`, `backend/main.py`, `backend/requirements.txt` and the account, API, research and marketplace tests under `backend/tests/`. Frontend `app/layout.tsx`, the history, login, registration and profile pages, `components/AccountForm.tsx`, `components/ConfirmDialog.tsx`, `components/Navbar.tsx`, `context/AccountContext.tsx`, `context/AnalysisContext.tsx`, `lib/api.ts` and `lib/auth.ts`. Configuration and documentation `.env.example`, `.gitignore`, `AGENTS.md`, `README.md`, this log and `scripts/testLiveServer.mjs`.
+
+**Remaining marketplace verification.** Live marketplace reviews remain blocked on source authorization from the prior milestone. [Local setup and configuration](../README.md#configuration) · [Google setup](../README.md#optional-google-sign-in)
+
+### Live Google browser verification
+
+On 28 November 2026, the registered Google Web client ran through ReviewTrust at `http://127.0.0.1:3000` and FastAPI at `127.0.0.1:8000`. MongoDB responded to a ping at `127.0.0.1:27027`. The frontend was built from an isolated source copy without the secret-bearing environment file. FastAPI loaded credentials from the repository-root `.env` with access logging disabled. The authorized callback `http://127.0.0.1:3000/api/reviewtrust/auth/google/callback` and PKCE matched the live authorization request. Google redirected to account sign-in.
+
+The first interactive Chrome sign-in returned to the real callback and redirected to the profile with HTTP 303. A new MongoDB account with a Google subject and no stored password was created. The seven-day HttpOnly SameSite=Lax cookie mapped to a persisted session. The same account authenticated on repeated session requests and opened private history. Sign-out returned HTTP 204 and deleted the server-side session. History then correctly returned HTTP 401.
+
+The second interactive Chrome sign-in returned HTTP 303 to the profile, reused the same Google-linked MongoDB account and issued a new persisted session. A following session request authenticated that same account. Both sign-ins used live Google OAuth.
+
+The regression suite passed all 28 backend tests against disposable databases on the local MongoDB instance. The clean production build and all ten production route smoke checks passed. The fitted model and research-result checksums match the previous milestone. Exact Google credential strings were absent from the checked Git candidate paths and reachable objects, frontend JavaScript bundles, and local service and end-to-end verification logs. The repository-root `.env` is ignored.
+
+**Acceptance** Live Google sign-in, account creation and reuse, session persistence, private history and logout are verified. This verification changed only this status document.
+
+### Controlled Apify execution diagnostic
+
+On 29 November 2026, the running frontend proxy returned HTTP 200 for API health and evaluation. MongoDB and the fitted model were ready. The active policy was Amazon Logistic Regression, ML-only cutoff 49. Through the real FastAPI application and a disposable MongoDB database, signed-in requests for Amazon India ASIN `B0HFWYS1SZ` and Flipkart PID `MOBHPP59BYSJ98M8` both returned HTTP 503 requiring an authorized review source. The requests wrote zero job, budget or analysis documents. The probe database was removed afterward.
+
+`choose_provider` rejects a marketplace absent from `APIFY_AUTHORIZED_MARKETPLACES` before job creation, spend reservation, or any Apify request. The local environment has the token and neither marketplace authorization nor a licensed task ID. A local plan check using an in-memory hypothetical configuration confirmed that an eligible Amazon request would use the pinned `codingfrontend/amazon-reviews-scraper` build `1.1.9` with five reviews and a US$0.10 cap. Flipkart still requires `APIFY_FLIPKART_TASK_ID` after its authorization flag is set. The plan check did not change the deployment configuration or run an Actor.
+
+Authenticated Apify Actor metadata returned HTTP 200 for both Amazon and both Flipkart candidates. The corresponding account task listing returned HTTP 200 with zero tasks. The pinned Amazon Actor's published listing showed maintenance, and the metadata reported zero successful public executions in the previous 30 days. This is availability information from Apify. No Actor start response was observed. Amazon's robots file returned HTTP 200. Its public Conditions of Use link redirected to the help page, which returned HTTP 403. The verified public resources supplied no approved review collection and reuse route. Flipkart's robots instructions disallow the public review-list path used by the candidate scraper, and its terms restrict automated extraction. [Pinned Amazon Actor](https://apify.com/codingfrontend/amazon-reviews-scraper) · [Amazon India Conditions of Use](https://www.amazon.in/conditionsofuse) · [Flipkart robots rules](https://www.flipkart.com/robots.txt) · [Flipkart terms](https://www.flipkart.com/pages/terms)
+
+After a source is approved for collection and ReviewTrust's storage, analysis and reporting, configure its marketplace in `APIFY_AUTHORIZED_MARKETPLACES`, `APIFY_REVIEW_LIMIT=5`, `APIFY_MAX_RUN_USD=0.10`, and `APIFY_DAILY_BUDGET_USD=0.10` in the backend environment for one capped pilot. Use the approved Apify task's ID in `APIFY_AMAZON_TASK_ID` for a licensed Amazon replacement or `APIFY_FLIPKART_TASK_ID` for Flipkart. The task must satisfy the existing input and output contract. Restart FastAPI after configuration. [Licensed task contract](../README.md#input-formats-and-marketplace-access) · [Apify run spending limit](https://docs.apify.com/api/v2/actors-runs-post)
+
+**Live acceptance remains open.** Actor launches 0, provider run IDs none, real review rows 0, billing charges incurred US$0.00. The signed-in URL diagnostic verified the authorization gate. Real URL-to-analysis acceptance still requires an authorized source response with customer review text. Application code, authentication, scoring and model files were preserved.
+
+### Historical Amazon.com URL demonstration
+
+On 29 November 2026, implemented an authenticated, local Amazon.com product URL lookup against the pinned Hollenbeck research release. The archive has 381,734 records and 3,389 ASINs. Fingerprint verification, exact marketplace and ASIN matching, a 50-review cap, review ID deduplication and date filtering precede real inference. The archive path makes no HTTP requests to the marketplace or Apify. An archive miss returns HTTP 404. The live, authorized CSV and snapshot sources remain explicitly available. Only aggregate results and provenance are saved and exported because the archive has no separate grant to redistribute review bodies.
+
+| ASIN | Usable archived records | Reviews analyzed | Review posting dates | Experimental trust score | Flagged at 49 |
+| --- | ---: | ---: | --- | ---: | ---: |
+| `B01LSUQSB0` | 2,251 | 50 | 2020-11-10 to 2020-11-18 | 53.37/100 | 22 |
+| `B076F5P28T` | 2,095 | 50 | 2020-11-13 to 2020-11-28 | 56.26/100 | 16 |
+
+The selected rows may overlap model training. The table documents successful product lookup and inference, with no claim of independent evaluation. Coverage is Amazon.com. The research release is dated March 2026 and identifies the initial collection as 2019–2020 with the last main scrape on June 15, 2020. The sample posting dates describe the records actually analyzed. [Archive and Flipkart dataset assessment](RESEARCH.md#product-lookup-in-the-historical-research-archive)
+
+Backend tests passed 31/31 against the real ZIP, fitted models, and localhost MongoDB. Type check, production build, prototype engine tests (9/9), controlled cases (10/10), consistency assertions, and all ten production route smoke checks passed. Desktop and mobile Chrome returned HTTP 201 for both real archive URLs, displayed provenance and posting dates, persisted results under the signed-in account, and reopened them from history. Desktop PDF/CSV export checks passed. The mobile archive miss stayed on the form and made no external request. Chrome also confirmed that pasting Amazon India or Flipkart links still selects the live source when the operator has not selected a source explicitly. Fitted models and prior research results were preserved.
+
+Changed `backend/amazon_archive.py`, `backend/main.py`, `backend/reports.py`, `backend/tests/test_amazon_archive.py`, `app/analyze/page.tsx`, `app/dashboard/page.tsx`, `lib/api.ts`, `types/analysis.ts`, `README.md`, `docs/RESEARCH.md` and this status file. Live Amazon India and Flipkart retrieval remain separate. The published self-service API paths assessed did not supply an authorized review-body feed for the required marketplace and scope.
+
+## Private product comparison
+
+On 29 November 2026, added `/compare` with two independent URL or saved-analysis inputs. Automatic URLs use the existing historical Amazon or authorized marketplace pipeline. Configured snapshots can be selected explicitly. The saved picker loads account-owned aggregate projections in pages, with optional pre-selected analyses from history or the dashboard. Changing saved selections makes no request. Reports and dashboard links recheck account ownership in FastAPI. No comparison document or copy of the underlying reviews is persisted.
+
+The comparison shows experimental scores, ratings, review and flag counts, sentiment, topics where available, pattern counts, analysis and source provenance, and relevant sample coverage. Historical Amazon topics remain unavailable under the aggregate-only release policy. Comparison warnings cover differing model identifiers, scoring rules, source types and substantial differences in coverage. A numeric flagged-share difference is shown only when comparability checks pass. A flagged review remains a screening result and product quality requires separate evidence.
+
+The first Chrome run saved both analyses but exceeded Next.js's 30-second proxy timeout before the browser received them. The proxy now allows 120 seconds for the existing API rewrite so the page can receive both archive results.
+
+| Check | Actual outcome |
+| --- | --- |
+| `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27028 python -m unittest discover -s backend/tests -v` | 35 tests passed against loopback MongoDB and the real pinned ZIP and model. The new regression checks create both historical analyses, confirm aggregate-only output, exercise both report formats, reject anonymous and cross-account access, validate compatibility warnings, and confirm zero provider jobs or budget reservations. Existing account, signed Google callback, history/deletion and authorized marketplace transport regressions passed. |
+| `npm run test:engine`, `npm run test:consistency`, `node --import tsx scripts/verifyTestCases.mjs` | 9/9 engine tests, all consistency assertions and 10/10 controlled cases passed. |
+| `npm ci`, `tsc --noEmit`, `npm run build`, `node scripts/testLiveServer.mjs` | Clean dependency install and production type checks and build passed. All 11 smoke routes passed, including `/compare`, along with the proxy, trained evaluation and anonymous access checks. |
+| `node scripts/testComparisonBrowser.mjs` | Headless Chrome passed at 1440 × 900 and at a 375 × 812 mobile viewport. Both historical URLs returned HTTP 201 per viewport. The tests covered responsive layouts, PDF and CSV downloads, dashboard links, saved selection, and account isolation. Desktop also exercised unsupported and duplicate URLs, a missing archive result that left the other side available, and an archive-to-Flipkart comparison using an explicitly uploaded CSV fixture. Saved choices sent zero requests after the catalog loaded. Neither browser workflow made a live or external request. MongoDB recorded zero acquisition jobs or spend reservations. |
+| Artifact and Git checks | Both model SHA-256 digests and the reproduced screening JSON match their saved baselines. `pip check` passed. The Git candidate paths contain no local environment, corpora, fitted models, snapshots or generated dependencies. |
+
+| Historical ASIN | Reviews | Experimental trust score | Original sample rating | Experimental adjusted rating | Flagged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `B01LSUQSB0` | 50 | 53.37/100 | 2.52/5 | 2.04/5 | 22 (44%) |
+| `B076F5P28T` | 50 | 56.26/100 | 2.02/5 | 1.82/5 | 16 (32%) |
+
+Live Amazon India and Flipkart comparison still depends on an authorized review-body source. This verification used the Amazon.com research archive and the existing authorized CSV path.
+
+## Gemini review and comparison summaries
+
+On 29 November 2026, added account-owned AI summaries to the dashboard and comparison page. FastAPI calls Gemini on explicit generation, validates its structured selection of supplied evidence, and caches the result in MongoDB. Review excerpts must match the evidence verbatim and use an eligible reference. Comparison inputs and outputs are constrained to saved aggregates and purchasing considerations. Reports read the cache. Deletion removes both the single summary and any pair that depended on the analysis.
+
+Gemini 3.1 Flash-Lite returned HTTP 200 from the authenticated model endpoint and advertised `generateContent`. The dashboard test submitted bounded excerpts from the bundled synthetic demo. The comparison sent aggregate observations from the demo and a constructed manual test. Historical archives and marketplace sources remain ineligible for external generation. Standard manual and CSV inputs use aggregates unless excerpt processing has been explicitly enabled and authorized. [Model documentation](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) · [Gemini terms](https://ai.google.dev/gemini-api/terms)
+
+| Live Gemini check | Input tokens | Output tokens | Outcome |
+| --- | ---: | ---: | --- |
+| Standalone structured review with two purpose-written test excerpts | 313 | 252 | Validated references and structure. |
+| Dashboard generation through Chrome | 1,414 | 437 | HTTP 200, saved and exported. |
+| Comparison generation through Chrome | 217 | 53 | HTTP 200, saved and exported. |
+
+The successful calls reported 2,686 tokens in total. At standard paid list rates of US$0.25 per million text input tokens and US$1.50 per million output tokens, that is approximately US$0.00160. The actual project billing tier and charges were not verified. An earlier diagnostic comparison hit the initial 25-second read timeout and produced no usage metadata. The application now uses a 40-second read timeout. [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+
+| Check | Actual outcome |
+| --- | --- |
+| `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27028 python -m unittest discover -s backend/tests -v` | 39 passed with the pinned models, corpus and isolated MongoDB. Covered account ownership, origin and consent, schema validation, ungrounded quote rejection, cache reuse, reversed comparisons, report exports and deletion. |
+| `npm run test:engine`, `npm run test:consistency`, `node --import tsx scripts/verifyTestCases.mjs` | 9/9 engine tests, consistency assertions, and 10/10 controlled cases passed. |
+| `tsc --noEmit`, `npm run build`, and `node scripts/testLiveServer.mjs` | TypeScript checks and production build passed. All 11 route smoke checks, proxy health, evaluation, session and anonymous access checks passed. |
+| `node scripts/testAISummaryBrowser.mjs` | Chrome passed at 1440 × 900 and 375 × 812. Verified live dashboard and comparison generation, PDF and CSV contents, mobile cache reuse with zero generation requests, historical ineligibility, and removal of both cached summaries when deleting one analysis. |
+| `node scripts/testComparisonBrowser.mjs` | The historical URL pair, saved comparison, account isolation, and existing reports passed on both viewports. The comparison workflow made no external calls when its AI panel was left unopened. |
+| Artifact and key audit | The two fitted model SHA-256 digests and reproduced screening JSON matched the existing baselines. The Gemini key had zero literal matches in Git candidate files and the 28 production JS bundles. |
+
+## Multilingual review screening
+
+Added review-level language routing, offline translation, explicit optional Gemini fallback for authorized standalone input, and assessed-only metrics. The dashboard and comparison show language and coverage. Individual review pages show original and translated text, or explain why a review is unassessed. New PDF and CSV exports carry language and translation provenance. Historical review content stays local and archive exports report aggregate coverage.
+
+The local runtime is the pinned IndicTrans2 Indic-to-English 200M CTranslate2 port at `524aade4f724dccbc6cd5ffb5e3c5c832a2baee4`, with a two-thread CPU INT8 configuration. All six checkpoint hashes passed. The classifier artifact and cutoff 49 were preserved. The shared purpose-written fixture routed 16/16 records, assessed three English reviews directly, translated 12, and left one unassessed. Eleven translated cases agreed with paired English decisions. The Telugu case crossed the cutoff. A cold batch took 30.385 seconds and a cached rerun took 0.058 seconds with about 1,170 MiB peak process RSS. The actual configured Gemini model translated one authorized Hinglish fixture after 5.61 seconds with the local model intentionally unavailable. Without consent the same input was unassessed. [Research method and outputs](RESEARCH.md#functional-multilingual-screening)
+
+The offline worker retains completed microbatches at its deadline. An initial full-suite cold run under concurrent browser testing reached the original 35-second cap and returned eight completed translations. The current local cap is 55 seconds. Standalone translation to Gemini remains disabled by default and requires per-batch consent. Translation fallback regression tests assert no provider invocation on archive, live marketplace, or URL-associated input even when the external provider is configured.
+
+| Check | Actual outcome |
+| --- | --- |
+| `REVIEWTRUST_TEST_INDIC=1 REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27028 python -m unittest discover -s backend/tests -v` | 44 tests passed in 158.515 seconds with the final 55-second local deadline and pinned model. |
+| `npm run test:engine`, `npm run test:consistency`, `node --import tsx scripts/verifyTestCases.mjs` | 9/9 engine cases, all consistency assertions, and 10/10 controlled cases passed. |
+| `tsc --noEmit`, `npm run build`, `node scripts/testLiveServer.mjs` | TypeScript and production build passed. All 11 route smoke checks and the FastAPI proxy, session and evaluation checks passed. |
+| `node scripts/testMultilingualBrowser.mjs` | Real Chrome at 1440 × 900 and 375 × 812 passed CSV intake, coverage, original/English display, unassessed review display, private history, comparison, and PDF/CSV provenance. The final cold CSV submission took 37.79 seconds. Gemini generated an aggregate-only summary for the assessed subset with 295 input and 77 output tokens. Mobile reopened the cached summary and review records without submitting a new analysis or summary. |
+| `node scripts/testComparisonBrowser.mjs` | Both Chrome viewports passed the historical comparison, history reuse, account isolation and report downloads. `B01LSUQSB0` produced 48/50 assessed and 22 flagged, with experimental trust 52.93/100. `B076F5P28T` produced 50/50 assessed and 16 flagged, with experimental trust 56.26/100. |
+| Artifact and cache checks | Both screening model SHA-256 digests and the reproduced research JSON match their baselines. `pip check` and `git diff --check` passed. The six offline model files are installed in the ignored artifacts directory. The Gemini key had zero matches in Git candidates or the 29 production JavaScript bundles. |
+
+## Final-year-v2 release checkpoint
+
+The default landing page now starts with a product URL and carries it through authentication to Analyze. The release removes repeated prototype sections, gives analysis metrics higher priority than optional panels on the dashboard, improves focus visibility and touch control sizing, and keeps all scientific disclosures. FastAPI exposes real owner-scoped archive lookup, language detection, translation, inference and save stages. Apify job progress and Gemini loading states retain their separate stage labels.
+
+The release moves the frontend to Next.js 16.4.6 and React 19.3.1 and updates audited Python dependencies. It adds content, framing, referrer and MIME headers to the frontend. The current CSP allows inline scripts and styles for Next.js hydration and dynamic styling. Browser and backend tests cover Argon2id authentication, HTTP-only session cookies, Google OAuth state and PKCE, Origin enforcement on mutations, account ownership, bulk and individual deletion, and refusal of unauthorized marketplace resolution. Formula-like CSV values remain literal even after prefix control characters. The same-origin rewrite keeps provider credentials and MongoDB on the server. Local work is limited to three analysis slots per API process, one offline translation slot, bounded file and text sizes, and per-account and peer request budgets.
+
+| Check | Actual outcome |
+| --- | --- |
+| `npm audit` and `pip-audit` | Initial npm scan found 4 vulnerable dependencies including a critical finding. The scan of the pinned Python inputs found 118 advisories in 10 packages. Final full npm lock and 75-package Python lock scans returned zero known findings. |
+| `python -m unittest discover -s backend/tests -v` with `REVIEWTRUST_TEST_INDIC=1` | 45 tests passed in 182.028 seconds against the isolated MongoDB, including real offline translation. The runtime used the final FastAPI and PyMongo versions. |
+| `npm ci`, TypeScript, production build, route smoke | Passed. The standalone build served all 11 routes and the FastAPI rewrite. Engine 9/9, 10 controlled cases and all consistency assertions passed. |
+| `auditReleaseBrowser.mjs` and `testReleaseControlsBrowser.mjs` | All routes checked in Chrome at 1440 × 900 and 375 × 812 with no viewport overflow or page errors. URL handoff through registration, password login and logout, date and marketplace filters, PDF and CSV downloads, cancellation and all three deletion controls passed. The configured Google OAuth start produced the expected callback and S256 PKCE challenge. The automated callback test used the existing mocked signed-token exchange. |
+| `testMultilingualBrowser.mjs` and `testComparisonBrowser.mjs` | Both viewports passed translated and original review views, real translation stage, protected history, analysis comparison and exports. The release's cold multilingual browser request took 44.398 seconds. Real Gemini aggregate summaries returned HTTP 200. The historical pair returned 48 and 50 assessed reviews. The history workflow made zero provider requests. |
+| `testAISummaryBrowser.mjs` | Live dashboard and pair generation, mobile cache reuse, PDF and CSV, archive restriction, and deletion passed. Earlier attempts received Gemini 504 timeouts. The final run displayed the timeout message and passed after one explicit retry. Successful final calls reported 1,850 dashboard tokens and 270 comparison tokens. |
+| Asset checks | Both fitted model hashes, reproduced screening JSON, Amazon archive file hash, and all six offline translation model hashes matched. No training was run for the checkpoint. |
+| Git and credential audit | No corpora, fitted models, credentials, or generated dependencies were staged. A configured-value scan covered the candidate tree, original prototype, 32 production JavaScript bundles and 9 release logs. It found no matches. |
+| Container build and smoke | Both digest-pinned frontend and API images built and passed the 11-route smoke check with an isolated loopback test MongoDB. The bundled MongoDB 8.0 probe exited 132 on this Pentium N3540 without AVX. Full Compose startup with the bundled database requires an AVX-capable host. |
+
+FastAPI RSS measured about 191 MiB at rest before the first translation and about 932–945 MiB after loading and using the local model, from observed samples of the same worker. The earlier fixture measured approximately 1,170 MiB peak RSS. The difference reflects the lazily loaded quantized translator, vocabulary, and its native runtime. One long-running API worker avoids a separate copy per process. Docker reserves 3 GiB for the API as deployment headroom and keeps database memory separate. The tests on this machine used an isolated loopback MongoDB 4.4.29 instance. The public deployment requires a supported MongoDB, HTTPS, and confirmation of the deployment team's data access policy.
+
+Live Amazon India and Flipkart acquisition still needs an authorized provider source. The archive workflow and synthetic adapter regression tests are separately identified throughout the release documentation.

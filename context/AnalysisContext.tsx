@@ -1,163 +1,119 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { Review } from "@/types/review";
-import { AnalysisResult, AnalyzedReview } from "@/types/analysis";
-import { analyzeReviews } from "@/lib/analysis/analyzeReviews";
-import demoReviewsData from "@/data/demoReviews.json";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { errorMessage, getAnalysis, submitAnalysis, type AnalysisInput, type AnalysisProgress } from "@/lib/api";
+import { useAccount } from "@/context/AccountContext";
+import type { AnalysisResult } from "@/types/analysis";
+
+type Status = "restoring" | "idle" | "submitting" | "ready" | "error";
 
 interface AnalysisContextType {
-  rawReviews: Review[];
   analysisResult: AnalysisResult | null;
-  datasetSource: string;
-  isAnalyzing: boolean;
-  startAnalysis: (reviews: Review[], sourceName?: string) => void;
-  performAnalysis: (reviews: Review[], sourceName?: string) => AnalysisResult;
-  getAnalyzedReview: (reviewId: string) => AnalyzedReview | undefined;
-  loadDefaultDemo: () => void;
-  clearAnalysis: () => void;
+  status: Status;
+  error: string | null;
+  retrievalProgress: AnalysisProgress | null;
+  startAnalysis: (input: AnalysisInput) => void;
+  openAnalysis: (id: string, signal?: AbortSignal) => Promise<void>;
+  forgetAnalysis: (target: "all" | string[]) => void;
 }
 
 const AnalysisContext = createContext<AnalysisContextType | null>(null);
 
-const STORAGE_KEYS = {
-  RAW_REVIEWS: "active_review_dataset",
-  DATASET_SOURCE: "dataset_source",
-  ANALYSIS_RESULT: "active_analysis_result",
-};
 
-export function AnalysisProvider({ children }: { children: React.ReactNode }) {
-  const [rawReviews, setRawReviews] = useState<Review[]>([]);
-  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
-  const [datasetSource, setDatasetSource] = useState<string>("Demo Product Analysis");
-  const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
-  const [isHydrated, setIsHydrated] = useState<boolean>(false);
+export function AnalysisProvider({ children }: { children: ReactNode }) {
+  const { user } = useAccount();
+  return <AccountAnalyses key={user?.id ?? "signed-out"} userId={user?.id}>{children}</AccountAnalyses>;
+}
 
-  // Restore state from sessionStorage on mount (if available)
+function AccountAnalyses({ children, userId }: { children: ReactNode; userId?: string }) {
+  const storageKey = userId ? `reviewtrust.active-analysis.v2.${userId}` : null;
+  const mounted = useRef(true);
   useEffect(() => {
-    try {
-      console.log("[CONTEXT] Checking sessionStorage for active analysis...");
-      const storedReviews = sessionStorage.getItem(STORAGE_KEYS.RAW_REVIEWS);
-      const storedSource = sessionStorage.getItem(STORAGE_KEYS.DATASET_SOURCE);
-      const storedResult = sessionStorage.getItem(STORAGE_KEYS.ANALYSIS_RESULT);
-
-      if (storedReviews && storedResult) {
-        const parsedReviews = JSON.parse(storedReviews) as Review[];
-        const parsedResult = JSON.parse(storedResult) as AnalysisResult;
-        console.log(`[CONTEXT] Restored ${parsedReviews.length} reviews and AnalysisResult from storage`);
-        setRawReviews(parsedReviews);
-        setAnalysisResult(parsedResult);
-        if (storedSource) setDatasetSource(storedSource);
-      } else {
-        console.log("[CONTEXT] No stored analysis found. Dashboard will show empty state until analysis is triggered.");
-        setRawReviews([]);
-        setAnalysisResult(null);
-      }
-    } catch (err) {
-      console.warn("[CONTEXT] Storage hydration warning:", err);
-      setRawReviews([]);
-      setAnalysisResult(null);
-    } finally {
-      setIsHydrated(true);
-    }
+    mounted.current = true;
+    return () => { mounted.current = false; };
   }, []);
+  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
+  const [status, setStatus] = useState<Status>("restoring");
+  const [error, setError] = useState<string | null>(null);
+  const [retrievalProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
+  const restoration = useRef<AbortController | null>(null);
+  const submitting = useRef(false);
 
-  /**
-   * Prepares the raw review batch for analysis and persists in sessionStorage
-   */
-  const startAnalysis = useCallback((reviews: Review[], sourceName: string = "Custom Review Analysis") => {
-    console.log(`[ANALYSIS] startAnalysis called with ${reviews.length} reviews (${sourceName})`);
-    setRawReviews(reviews);
-    setDatasetSource(sourceName);
-    setIsAnalyzing(true);
-    try {
-      sessionStorage.setItem(STORAGE_KEYS.RAW_REVIEWS, JSON.stringify(reviews));
-      sessionStorage.setItem(STORAGE_KEYS.DATASET_SOURCE, sourceName);
-    } catch (err) {
-      console.warn("[ANALYSIS] Failed to persist raw reviews in sessionStorage:", err);
-    }
-  }, []);
-
-  /**
-   * Executes the deterministic analysis pipeline, updates state, and persists the AnalysisResult
-   */
-  const performAnalysis = useCallback((reviews: Review[], sourceName: string = "Custom Review Analysis"): AnalysisResult => {
-    console.log(`[ANALYSIS] performAnalysis executing on ${reviews.length} reviews (${sourceName})...`);
-    const startTime = performance.now();
-    const result = analyzeReviews(reviews, sourceName);
-    const duration = Math.round(performance.now() - startTime);
-    console.log(`[ANALYSIS] analyzeReviews completed in ${duration}ms (Trust Score: ${result.trustScore}/100)`);
-
-    setRawReviews(reviews);
-    setDatasetSource(sourceName);
+  const activate = useCallback((result: AnalysisResult) => {
+    if (!mounted.current) return;
     setAnalysisResult(result);
-    setIsAnalyzing(false);
+    setError(null);
+    setStatus("ready");
+    if (result.id && storageKey) {
+      try {
+        sessionStorage.setItem(storageKey, result.id);
+      } catch {
+        // The current result stays available. MongoDB retains the history.
+      }
+    }
+  }, [storageKey]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    restoration.current = controller;
+    let id: string | null = null;
     try {
-      console.log("[CONTEXT] Writing AnalysisResult to sessionStorage...");
-      sessionStorage.setItem(STORAGE_KEYS.RAW_REVIEWS, JSON.stringify(reviews));
-      sessionStorage.setItem(STORAGE_KEYS.DATASET_SOURCE, sourceName);
-      sessionStorage.setItem(STORAGE_KEYS.ANALYSIS_RESULT, JSON.stringify(result));
-      console.log("[CONTEXT] Successfully saved AnalysisResult to storage");
-    } catch (err) {
-      console.warn("[CONTEXT] Failed to persist analysis result in sessionStorage:", err);
+      id = storageKey ? sessionStorage.getItem(storageKey) : null;
+    } catch {
+      // History can still be opened from the navigation.
     }
-    return result;
-  }, []);
-
-  /**
-   * Looks up a single analyzed review by ID
-   */
-  const getAnalyzedReview = useCallback((reviewId: string): AnalyzedReview | undefined => {
-    if (analysisResult) {
-      return analysisResult.analyzedReviews.find((r) => r.review_id === reviewId);
+    if (id) {
+      void getAnalysis(id, controller.signal).then(activate).catch((failure) => {
+        if (!controller.signal.aborted) {
+          setError(errorMessage(failure));
+          setStatus("error");
+        }
+      });
+    } else {
+      setStatus("idle");
     }
-    const currentList = rawReviews.length > 0 ? rawReviews : (demoReviewsData as Review[]);
-    const result = analyzeReviews(currentList, datasetSource);
-    return result.analyzedReviews.find((r) => r.review_id === reviewId);
-  }, [analysisResult, rawReviews, datasetSource]);
+    return () => controller.abort();
+  }, [activate, storageKey]);
 
-  /**
-   * Loads the default 169-review demo product dataset into the pipeline
-   */
-  const loadDefaultDemo = useCallback(() => {
-    console.log("[ANALYSIS] Loading default demo dataset...");
-    const demo = demoReviewsData as Review[];
-    const source = "Demo Product Analysis";
-    performAnalysis(demo, source);
-  }, [performAnalysis]);
+  const startAnalysis = useCallback((input: AnalysisInput) => {
+    if (submitting.current) return;
+    restoration.current?.abort();
+    submitting.current = true;
+    setError(null);
+    setStatus("submitting");
+    setAnalysisProgress(null);
+    void submitAnalysis(input, (progress) => {
+      if (mounted.current) setAnalysisProgress(progress);
+    }).then(activate).catch((failure) => {
+      if (!mounted.current) return;
+      setError(errorMessage(failure));
+      setStatus("error");
+    }).finally(() => {
+      submitting.current = false;
+    });
+  }, [activate]);
 
-  /**
-   * Clears the current analysis state
-   */
-  const clearAnalysis = useCallback(() => {
-    console.log("[CONTEXT] Clearing analysis state...");
-    setRawReviews([]);
+  const openAnalysis = useCallback(async (id: string, signal?: AbortSignal) => {
+    if (submitting.current) throw new Error("Wait for the current analysis to finish.");
+    const result = await getAnalysis(id, signal);
+    if (signal?.aborted) return;
+    restoration.current?.abort();
+    activate(result);
+  }, [activate]);
+
+  const forgetAnalysis = useCallback((target: "all" | string[]) => {
+    if (target !== "all" && (!analysisResult?.id || !target.includes(analysisResult.id))) return;
+    restoration.current?.abort();
+    if (storageKey) {
+      try { sessionStorage.removeItem(storageKey); } catch { /* Browser storage is optional. */ }
+    }
     setAnalysisResult(null);
-    setDatasetSource("");
-    try {
-      sessionStorage.removeItem(STORAGE_KEYS.RAW_REVIEWS);
-      sessionStorage.removeItem(STORAGE_KEYS.DATASET_SOURCE);
-      sessionStorage.removeItem(STORAGE_KEYS.ANALYSIS_RESULT);
-    } catch (err) {
-      console.warn("[CONTEXT] Storage clear error:", err);
-    }
-  }, []);
+    setError(null);
+    setStatus("idle");
+  }, [analysisResult, storageKey]);
 
   return (
-    <AnalysisContext.Provider
-      value={{
-        rawReviews,
-        analysisResult,
-        datasetSource,
-        isAnalyzing,
-        startAnalysis,
-        performAnalysis,
-        getAnalyzedReview,
-        loadDefaultDemo,
-        clearAnalysis,
-      }}
-    >
+    <AnalysisContext.Provider value={{ analysisResult, status, error, retrievalProgress, startAnalysis, openAnalysis, forgetAnalysis }}>
       {children}
     </AnalysisContext.Provider>
   );
@@ -165,8 +121,6 @@ export function AnalysisProvider({ children }: { children: React.ReactNode }) {
 
 export function useAnalysis() {
   const context = useContext(AnalysisContext);
-  if (!context) {
-    throw new Error("useAnalysis must be used within an AnalysisProvider");
-  }
+  if (!context) throw new Error("useAnalysis must be used within AnalysisProvider.");
   return context;
 }

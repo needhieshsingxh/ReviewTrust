@@ -5,12 +5,12 @@
   "main": "index.js",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
-    "lint": "next lint",
     "generate:data": "node scripts/generateDemoData.js",
-    "test:engine": "tsx scripts/testEngine.mjs",
-    "test:consistency": "tsx scripts/testConsistency.mjs"
+    "test:engine": "node --import tsx scripts/testEngine.mjs",
+    "test:consistency": "node --import tsx scripts/testConsistency.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",
@@ -18,19 +18,20 @@
   "dependencies": {
     "clsx": "^2.1.1",
     "lucide-react": "^1.34.0",
-    "next": "^14.2.15",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "recharts": "^3.10.1",
     "tailwind-merge": "^3.6.0"
   },
   "devDependencies": {
     "@types/node": "^26.3.0",
-    "@types/react": "^18.3.31",
-    "@types/react-dom": "^18.3.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "autoprefixer": "^10.5.4",
     "postcss": "^8.5.26",
     "tailwindcss": "^3.4.14",
+    "tsx": "4.20.6",
     "typescript": "^5.6.3"
   }
 }

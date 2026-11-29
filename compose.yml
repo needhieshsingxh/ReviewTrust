@@ -1,0 +1,54 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/Frontend.Dockerfile
+    ports:
+      - "127.0.0.1:${REVIEWTRUST_FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: deploy/Backend.Dockerfile
+    env_file:
+      - path: ${REVIEWTRUST_BACKEND_ENV_FILE:-.env}
+    environment:
+      REVIEWTRUST_MONGO_URI: mongodb://reviewtrust:${REVIEWTRUST_MONGO_APP_PASSWORD:?Set an application MongoDB password}@mongo:27017/reviewtrust?authSource=reviewtrust
+      REVIEWTRUST_MONGO_DB: reviewtrust
+    volumes:
+      - ./backend/artifacts:/app/backend/artifacts:ro
+      - ./backend/datasets:/app/backend/datasets:ro
+      - ./backend/snapshots:/app/backend/snapshots:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; h=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=4)); assert h['mongoReady'] and h['modelReady']"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      mongo:
+        condition: service_healthy
+    mem_limit: 3g
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:8.0@sha256:479e85ced54ffb8a40dade1dcde2da2a9ae858515b9415e9cc54bfb8f0575d01
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: reviewtrust_admin
+      MONGO_INITDB_ROOT_PASSWORD: ${REVIEWTRUST_MONGO_ROOT_PASSWORD:?Set a MongoDB administrator password}
+      REVIEWTRUST_MONGO_APP_PASSWORD: ${REVIEWTRUST_MONGO_APP_PASSWORD:?Set an application MongoDB password}
+    volumes:
+      - mongo_data:/data/db
+      - ./deploy/mongo-init.js:/docker-entrypoint-initdb.d/20-reviewtrust.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "const c=db.getSiblingDB('reviewtrust'); c.auth('reviewtrust', process.env.REVIEWTRUST_MONGO_APP_PASSWORD); const s=c.runCommand({connectionStatus:1}); quit(s.authInfo.authenticatedUsers.some(u => u.user === 'reviewtrust') ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  mongo_data:

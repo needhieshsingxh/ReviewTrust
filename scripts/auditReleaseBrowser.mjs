@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+
+const origin = process.env.REVIEWTRUST_TEST_ORIGIN || "http://127.0.0.1:3000";
+const screenshotDir = process.env.REVIEWTRUST_SCREENSHOT_DIR;
+const { chromium } = await import(process.env.REVIEWTRUST_PLAYWRIGHT_MODULE || "playwright-core");
+const browser = await chromium.launch({ executablePath: process.env.REVIEWTRUST_CHROME || "/usr/bin/google-chrome" });
+if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
+const issues = [];
+
+async function inspect(page, path, label, device, locator) {
+  const response = await page.goto(origin + path);
+  assert.equal(response.status(), 200, path);
+  await locator.waitFor();
+  const metrics = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth,
+    width: document.documentElement.scrollWidth, actions: document.querySelectorAll("main button, main a[href]").length }));
+  console.log(device, label, metrics);
+  if (metrics.width > metrics.viewport) issues.push(`${device} ${label} overflow ${metrics.width - metrics.viewport}px`);
+  if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/${device}-${label}.png`, fullPage: true, animations: "disabled" });
+}
+
+try {
+  for (const [device, viewport] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 375, height: 812 }]]) {
+    const context = await browser.newContext({ viewport, isMobile: device === "mobile", hasTouch: device === "mobile" });
+    const page = await context.newPage();
+    page.on("pageerror", (error) => issues.push(`${device} ${new URL(page.url()).pathname} ${error.message}`));
+    const main = page.getByRole("main");
+    const heading = (name) => main.getByRole("heading", { name, exact: true }).first();
+    const api = "/api/reviewtrust/";
+    for (const [path, label, title] of [
+      ["/", "home", "Screen product reviews before you buy"], ["/evaluation", "evaluation", "Model evaluation"],
+      ["/login", "login", "Sign in to ReviewTrust"], ["/register", "register", "Create your account"],
+    ]) {
+      await inspect(page, path, label, device, heading(title));
+      if (label === "evaluation") {
+        await page.locator("main select").first().selectOption("ott");
+        await main.getByRole("heading", { name: /Corpus.*Ott/i }).waitFor();
+        await page.locator("main select").nth(1).selectOption("validation");
+        await heading("Original classifier validation results").waitFor();
+      }
+    }
+    const register = await page.request.post(origin + api + "auth/register", {
+      headers: { Origin: origin }, data: { name: "Release route verification", email: `release-${device}-${Date.now()}@example.com`,
+        password: "Temporary release verification password" },
+    });
+    assert.equal(register.status(), 201, await register.text());
+    for (const [path, label, title] of [
+      ["/analyze", "analyze", "Analyze Product Reviews"], ["/history", "history", "Analysis history"],
+      ["/compare", "compare", "Compare products"], ["/processing", "processing", "No analysis in progress"],
+      ["/profile", "profile", "Your profile"],
+    ]) {
+      await inspect(page, path, label, device, heading(title));
+    }
+    const response = await page.request.post(origin + api + "analyze/demo", { headers: { Origin: origin } });
+    assert.equal(response.status(), 201, await response.text());
+    const result = await response.json();
+    await inspect(page, "/dashboard?analysis=" + result.id, "dashboard", device,
+      page.getByRole("heading", { name: result.productName, exact: true }));
+    await inspect(page, "/review/" + result.analyzedReviews[0].review_id, "review", device, page.getByText("Review Content", { exact: true }));
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}
+if (issues.length) {
+  console.error(issues.join("\n"));
+  process.exitCode = 1;
+}

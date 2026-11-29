@@ -1,0 +1,574 @@
+{
+  "study": "amazon-screening-v2",
+  "datasetDigest": "d8021fa8adb8664324eee2645d14a740e182ec778ef2be423f804a5fa4c5e7a8",
+  "modelDigest": "99faf02cc9307271b2e1a22f9e0c2cd2f072d1318a0751d62e58bb8638423395",
+  "model": "Logistic Regression",
+  "seed": 42,
+  "usedPriorHoldout": false,
+  "training": {
+    "reviews": 1716,
+    "context": {
+      "reviews": 49693,
+      "batches": 385
+    }
+  },
+  "validation": {
+    "reviews": 555,
+    "products": 102,
+    "context": {
+      "reviews": 16470,
+      "batches": 121
+    }
+  },
+  "selectionRule": "Maximize validation F1 subject to precision at least that of ML at 50. A fusion must improve both F1 and average precision over tuned ML, with positive lower 95% paired ASIN bootstrap differences. These post-selection intervals are descriptive.",
+  "precisionFloor": 0.541795665634675,
+  "referenceMlAt50": {
+    "accuracy": 0.5747747747747748,
+    "precision": 0.541795665634675,
+    "recall": 0.6653992395437263,
+    "f1": 0.5972696245733788,
+    "confusionMatrix": [
+      [
+        144,
+        148
+      ],
+      [
+        88,
+        175
+      ]
+    ],
+    "averagePrecision": 0.5735365833840724
+  },
+  "legacyAt70": {
+    "accuracy": 0.527927927927928,
+    "precision": 1.0,
+    "recall": 0.0038022813688212928,
+    "f1": 0.007575757575757576,
+    "confusionMatrix": [
+      [
+        292,
+        0
+      ],
+      [
+        262,
+        1
+      ]
+    ],
+    "averagePrecision": 0.5871168472994726
+  },
+  "diagnostics": {
+    "comparison": {
+      "reviews": 292,
+      "zeroHeuristicPoints": 270,
+      "available": {
+        "similarity": 292,
+        "temporal": 291,
+        "reviewerRatings": 0,
+        "reviewerVelocity": 0
+      },
+      "mlQuantiles": [
+        13.826285899026146,
+        42.08691707594102,
+        50.24034595729301,
+        56.637705138587954,
+        74.31344883253885
+      ],
+      "legacyQuantiles": [
+        9.0,
+        28.0,
+        33.0,
+        38.0,
+        68.0
+      ]
+    },
+    "recruitmentLinked": {
+      "reviews": 263,
+      "zeroHeuristicPoints": 223,
+      "available": {
+        "similarity": 263,
+        "temporal": 263,
+        "reviewerRatings": 0,
+        "reviewerVelocity": 0
+      },
+      "mlQuantiles": [
+        28.909220213915876,
+        47.41570280746241,
+        53.345174565609085,
+        60.599222129266316,
+        73.54130085344876
+      ],
+      "legacyQuantiles": [
+        19.0,
+        32.0,
+        36.0,
+        41.0,
+        70.0
+      ]
+    }
+  },
+  "methods": [
+    {
+      "method": "ml-only",
+      "name": "ML only",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5837837837837838,
+        "precision": 0.546242774566474,
+        "recall": 0.7186311787072244,
+        "f1": 0.6206896551724138,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            74,
+            189
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      },
+      "passesPrecisionFloor": true
+    },
+    {
+      "method": "heuristic-only",
+      "name": "Heuristics only",
+      "threshold": 20,
+      "metrics": {
+        "accuracy": 0.5585585585585585,
+        "precision": 0.6451612903225806,
+        "recall": 0.1520912547528517,
+        "f1": 0.24615384615384617,
+        "confusionMatrix": [
+          [
+            270,
+            22
+          ],
+          [
+            223,
+            40
+          ]
+        ],
+        "averagePrecision": 0.5043384133744803
+      },
+      "passesPrecisionFloor": true
+    },
+    {
+      "method": "weighted-90",
+      "name": "Weighted 90/10, positive evidence only",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5855855855855856,
+        "precision": 0.547550432276657,
+        "recall": 0.7224334600760456,
+        "f1": 0.6229508196721312,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5748895434731629
+      },
+      "passesPrecisionFloor": true,
+      "pairedDelta95": {
+        "f1": [
+          0.0,
+          0.008355202261396057
+        ],
+        "averagePrecision": [
+          -0.0008439159722891887,
+          0.004237354675816236
+        ]
+      }
+    },
+    {
+      "method": "weighted-75",
+      "name": "Weighted 75/25, positive evidence only",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5855855855855856,
+        "precision": 0.547550432276657,
+        "recall": 0.7224334600760456,
+        "f1": 0.6229508196721312,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5778563931159433
+      },
+      "passesPrecisionFloor": true,
+      "pairedDelta95": {
+        "f1": [
+          0.0,
+          0.008355202261396057
+        ],
+        "averagePrecision": [
+          -0.0012283291633470776,
+          0.010543471904010136
+        ]
+      }
+    },
+    {
+      "method": "weighted-65",
+      "name": "Weighted 65/35, positive evidence only",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5855855855855856,
+        "precision": 0.547550432276657,
+        "recall": 0.7224334600760456,
+        "f1": 0.6229508196721312,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5787857743060361
+      },
+      "passesPrecisionFloor": true,
+      "pairedDelta95": {
+        "f1": [
+          0.0,
+          0.008355202261396057
+        ],
+        "averagePrecision": [
+          -0.0021240656964173154,
+          0.01372507494872627
+        ]
+      }
+    },
+    {
+      "method": "weighted-50",
+      "name": "Weighted 50/50, positive evidence only",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5837837837837838,
+        "precision": 0.5459770114942529,
+        "recall": 0.7224334600760456,
+        "f1": 0.6219312602291326,
+        "confusionMatrix": [
+          [
+            134,
+            158
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5812446664303984
+      },
+      "passesPrecisionFloor": true,
+      "pairedDelta95": {
+        "f1": [
+          -0.002774891483975875,
+          0.007527670095493551
+        ],
+        "averagePrecision": [
+          -0.003574476613108771,
+          0.020196427267782403
+        ]
+      }
+    },
+    {
+      "method": "learned-boost",
+      "name": "Learned non-negative residual",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.590990990990991,
+        "precision": 0.550561797752809,
+        "recall": 0.7452471482889734,
+        "f1": 0.6332794830371568,
+        "confusionMatrix": [
+          [
+            132,
+            160
+          ],
+          [
+            67,
+            196
+          ]
+        ],
+        "averagePrecision": 0.5956513883247019
+      },
+      "passesPrecisionFloor": true,
+      "pairedDelta95": {
+        "f1": [
+          0.00026259610960763236,
+          0.028347453774019107
+        ],
+        "averagePrecision": [
+          -0.0009983815959144992,
+          0.042049155276695414
+        ]
+      }
+    }
+  ],
+  "selected": {
+    "method": "ml-only",
+    "name": "ML only",
+    "threshold": 49,
+    "metrics": {
+      "accuracy": 0.5837837837837838,
+      "precision": 0.546242774566474,
+      "recall": 0.7186311787072244,
+      "f1": 0.6206896551724138,
+      "confusionMatrix": [
+        [
+          135,
+          157
+        ],
+        [
+          74,
+          189
+        ]
+      ],
+      "averagePrecision": 0.5735365833840724
+    },
+    "passesPrecisionFloor": true
+  },
+  "mlTradeoff": [
+    {
+      "threshold": 40,
+      "metrics": {
+        "accuracy": 0.5459459459459459,
+        "precision": 0.5114345114345115,
+        "recall": 0.935361216730038,
+        "f1": 0.6612903225806451,
+        "confusionMatrix": [
+          [
+            57,
+            235
+          ],
+          [
+            17,
+            246
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    },
+    {
+      "threshold": 45,
+      "metrics": {
+        "accuracy": 0.5621621621621622,
+        "precision": 0.5247524752475248,
+        "recall": 0.8060836501901141,
+        "f1": 0.6356821589205397,
+        "confusionMatrix": [
+          [
+            100,
+            192
+          ],
+          [
+            51,
+            212
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    },
+    {
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5837837837837838,
+        "precision": 0.546242774566474,
+        "recall": 0.7186311787072244,
+        "f1": 0.6206896551724138,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            74,
+            189
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    },
+    {
+      "threshold": 50,
+      "metrics": {
+        "accuracy": 0.5747747747747748,
+        "precision": 0.541795665634675,
+        "recall": 0.6653992395437263,
+        "f1": 0.5972696245733788,
+        "confusionMatrix": [
+          [
+            144,
+            148
+          ],
+          [
+            88,
+            175
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    },
+    {
+      "threshold": 55,
+      "metrics": {
+        "accuracy": 0.5675675675675675,
+        "precision": 0.5572139303482587,
+        "recall": 0.42585551330798477,
+        "f1": 0.4827586206896552,
+        "confusionMatrix": [
+          [
+            203,
+            89
+          ],
+          [
+            151,
+            112
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    },
+    {
+      "threshold": 60,
+      "metrics": {
+        "accuracy": 0.5801801801801801,
+        "precision": 0.6293103448275862,
+        "recall": 0.27756653992395436,
+        "f1": 0.38522427440633245,
+        "confusionMatrix": [
+          [
+            249,
+            43
+          ],
+          [
+            190,
+            73
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    },
+    {
+      "threshold": 65,
+      "metrics": {
+        "accuracy": 0.5459459459459459,
+        "precision": 0.627906976744186,
+        "recall": 0.10266159695817491,
+        "f1": 0.17647058823529413,
+        "confusionMatrix": [
+          [
+            276,
+            16
+          ],
+          [
+            236,
+            27
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    },
+    {
+      "threshold": 70,
+      "metrics": {
+        "accuracy": 0.5315315315315315,
+        "precision": 0.8,
+        "recall": 0.015209125475285171,
+        "f1": 0.029850746268656716,
+        "confusionMatrix": [
+          [
+            291,
+            1
+          ],
+          [
+            259,
+            4
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724
+      }
+    }
+  ],
+  "learnedFusion": {
+    "features": {
+      "similarity": 0.0,
+      "ratingMismatch": 0.04175635157063965,
+      "promotionOrRepetition": 0.0,
+      "reviewerActivity": 0.0,
+      "temporalBurst": 0.44671322626992277
+    },
+    "l2": 0.01,
+    "outerReviewerPurges": [
+      49,
+      52,
+      58,
+      45
+    ]
+  },
+  "external": {
+    "dataset": "Controlled Prolific smartphone reviews by owners",
+    "source": "https://doi.org/10.1371/journal.pone.0277869",
+    "datasetUrl": "https://osf.io/29euc/",
+    "fileDigest": "c521f868ba929b6839609b47a4911dadc180bfb3d7105eda6a64180e19398b9f",
+    "license": "CC BY 4.0",
+    "scope": "Untouched external transfer on participant-authored smartphone reviews with instructed truthful or deceptive writing. This is a controlled authorship task, not an independent replication of paid marketplace recruitment.",
+    "selectedConditionRows": 1361,
+    "tokenlessRowsExcluded": 0,
+    "conflictingLabelRowsExcluded": 0,
+    "duplicatesExcluded": 0,
+    "amazonExactTextMatchesExcluded": 0,
+    "reviews": 1361,
+    "positive": 650,
+    "positiveLabel": "Instructed deceptive review",
+    "threshold": 49,
+    "metrics": {
+      "accuracy": 0.5099191770756797,
+      "precision": 0.4890038809831824,
+      "recall": 0.5815384615384616,
+      "f1": 0.5312719606465214,
+      "confusionMatrix": [
+        [
+          316,
+          395
+        ],
+        [
+          272,
+          378
+        ]
+      ],
+      "averagePrecision": 0.4896131756586044
+    },
+    "referenceMlAt50": {
+      "accuracy": 0.5106539309331374,
+      "precision": 0.4887640449438202,
+      "recall": 0.5353846153846153,
+      "f1": 0.5110132158590308,
+      "confusionMatrix": [
+        [
+          347,
+          364
+        ],
+        [
+          302,
+          348
+        ]
+      ],
+      "averagePrecision": 0.4896131756586044
+    }
+  }
+}

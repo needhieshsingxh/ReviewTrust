@@ -3,14 +3,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { analyzeSentiment } from "../lib/analysis/sentiment.ts";
-import { analyzeBatchSimilarity } from "../lib/analysis/similarity.ts";
-import { checkRatingMismatch } from "../lib/analysis/mismatch.ts";
-import { analyzeTemporalPatterns } from "../lib/analysis/temporal.ts";
-import { analyzeReviewerActivity } from "../lib/analysis/reviewer.ts";
-import { analyzeLengthAndRepetition } from "../lib/analysis/lengthRepetition.ts";
-import { calculateReviewSuspicion, calculateProductTrustScore, calculateAdjustedRating } from "../lib/analysis/trustScore.ts";
-import { analyzeReviews } from "../lib/analysis/analyzeReviews.ts";
+import sentimentModule from "../lib/analysis/sentiment.ts";
+import similarityModule from "../lib/analysis/similarity.ts";
+import mismatchModule from "../lib/analysis/mismatch.ts";
+import temporalModule from "../lib/analysis/temporal.ts";
+import reviewerModule from "../lib/analysis/reviewer.ts";
+import lengthRepetitionModule from "../lib/analysis/lengthRepetition.ts";
+import trustScoreModule from "../lib/analysis/trustScore.ts";
+import analyzeReviewsModule from "../lib/analysis/analyzeReviews.ts";
+
+const { analyzeSentiment } = sentimentModule;
+const { analyzeBatchSimilarity } = similarityModule;
+const { checkRatingMismatch } = mismatchModule;
+const { analyzeTemporalPatterns } = temporalModule;
+const { analyzeReviewerActivity } = reviewerModule;
+const { analyzeLengthAndRepetition } = lengthRepetitionModule;
+const { calculateReviewSuspicion, calculateProductTrustScore, calculateAdjustedRating } = trustScoreModule;
+const { analyzeReviews } = analyzeReviewsModule;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

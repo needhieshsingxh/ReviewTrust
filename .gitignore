@@ -22,6 +22,8 @@ yarn-error.log*
 # environment variables
 .env*.local
 .env
+.env.*
+!.env.example
 
 # vercel
 .vercel
@@ -33,3 +35,11 @@ next-env.d.ts
 # OS files
 .DS_Store
 Thumbs.db
+
+# Python, research inputs and trained artifacts
+.venv/
+__pycache__/
+*.py[cod]
+/backend/artifacts/
+/backend/datasets/
+/backend/snapshots/

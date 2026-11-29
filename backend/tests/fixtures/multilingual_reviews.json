@@ -1,0 +1,18 @@
+[
+  {"id":"english-positive","language":"en","rating":5,"tone":"positive","review":"The charger works well.","english":"The charger works well."},
+  {"id":"english-negative","language":"en","rating":1,"tone":"negative","review":"This cable does not work.","english":"This cable does not work."},
+  {"id":"english-neutral","language":"en","rating":3,"tone":"neutral","review":"The box contains 2 cables.","english":"The box contains 2 cables."},
+  {"id":"hindi-mixed","language":"hi","rating":3,"tone":"mixed","review":"बैटरी 2 घंटे चली, लेकिन केबल काम नहीं करती।","english":"The battery lasted 2 hours, but the cable does not work."},
+  {"id":"hindi-positive","language":"hi","rating":5,"tone":"positive","review":"यह चार्जर अच्छा काम करता है।","english":"This charger works well."},
+  {"id":"hinglish-mixed","language":"hi-Latn","rating":3,"tone":"mixed","review":"Battery 2 ghante chali, lekin cable kaam nahi karti.","english":"The battery lasted 2 hours, but the cable does not work."},
+  {"id":"hinglish-negative","language":"hi-Latn","rating":1,"tone":"negative","review":"ANC achha hai, lekin USB-C cable kaam nahi karti.","english":"The ANC is good, but the USB-C cable does not work."},
+  {"id":"bengali-positive","language":"bn","rating":5,"tone":"positive","review":"এই চার্জারটি ভালো কাজ করে।","english":"This charger works well."},
+  {"id":"tamil-negative","language":"ta","rating":1,"tone":"negative","review":"இந்த கேபிள் வேலை செய்யவில்லை.","english":"This cable does not work."},
+  {"id":"telugu-neutral","language":"te","rating":3,"tone":"neutral","review":"ఈ పెట్టెలో 2 కేబుల్స్ ఉన్నాయి.","english":"There are 2 cables in this box."},
+  {"id":"marathi-mixed","language":"mr","rating":3,"tone":"mixed","review":"हा चार्जर चांगला आहे, पण केबल चालत नाही.","english":"This charger is good, but the cable does not work."},
+  {"id":"gujarati-neutral","language":"gu","rating":3,"tone":"neutral","review":"બેટરી 3 કલાક ચાલે છે.","english":"The battery lasts 3 hours."},
+  {"id":"punjabi-positive","language":"pa","rating":5,"tone":"positive","review":"ਚਾਰਜਰ ਵਧੀਆ ਕੰਮ ਕਰਦਾ ਹੈ।","english":"The charger works well."},
+  {"id":"malayalam-negative","language":"ml","rating":1,"tone":"negative","review":"ഈ കേബിൾ പ്രവർത്തിക്കുന്നില്ല.","english":"This cable does not work."},
+  {"id":"kannada-neutral","language":"kn","rating":3,"tone":"neutral","review":"ಈ ಬ್ಯಾಟರಿ 2 ಗಂಟೆಗಳ ಕಾಲ ಕೆಲಸ ಮಾಡುತ್ತದೆ.","english":"This battery works for 2 hours."},
+  {"id":"unknown","language":"und","rating":1,"tone":"unknown","review":"💬 123 !!!","english":null}
+]

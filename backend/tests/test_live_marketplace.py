@@ -1,0 +1,302 @@
+"""Apify contract tests use a mock HTTP transport. API tests use real MongoDB and inference."""
+
+import json
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from fastapi.testclient import TestClient
+from pymongo import MongoClient
+
+from backend.acquisition_jobs import reserve_budget
+from backend.apify_reviews import AcquisitionError, ApifyClient, ApifySettings, choose_provider, normalize_reviews
+from backend.intake import normalize_marketplace_url
+from backend.main import app
+from backend.tests.auth_support import ORIGIN, register
+
+AMAZON = "https://www.amazon.in/widget/dp/B08N5WRWNW/ref=share?tag=ignore"
+FLIPKART = "https://www.flipkart.com/fixture-table/p/itm12345678?pid=KIT123456789&lid=ignore"
+TOKEN = "reviewtrust-test-token"
+MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
+SETTINGS = {
+    "APIFY_API_TOKEN": TOKEN, "APIFY_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart",
+    "APIFY_AMAZON_TASK_ID": "", "APIFY_FLIPKART_TASK_ID": "TestFlipkartTask",
+    "APIFY_REVIEW_LIMIT": "20", "APIFY_MAX_RUN_USD": ".25", "APIFY_DAILY_BUDGET_USD": ".50",
+    "APIFY_RUN_TIMEOUT_SECONDS": "30", "APIFY_CACHE_TTL_SECONDS": "600",
+}
+
+
+def dataset_rows(product_id):
+    common = {"productId": product_id, "productTitle": "Integration-test listing"}
+    return [
+        {**common, "reviewId": "providerRowOne", "reviewText": "The stand stays in place on my desk.",
+         "rating": 4, "reviewDate": "Reviewed in India on 10 January 2025", "verifiedPurchase": True,
+         "helpfulVotes": 3, "productRating": 4.2, "totalReviews": 120},
+        {**common, "reviewId": "providerRowTwo", "reviewText": "The centre screw loosened after a week.",
+         "rating": 2, "reviewDate": "invalid", "reviewerName": "Fixture name"},
+        {**common, "reviewId": "providerRowTwo", "reviewText": "The centre screw loosened after a week.", "rating": 2},
+        {"productId": "DIFFERENT123", "reviewId": "otherProduct", "reviewText": "Wrong product.", "rating": 5},
+    ]
+
+
+class FakeTransport:
+    def __init__(self, *, start_code=201, end="SUCCEEDED", summary=None, running=True):
+        self.start_code = start_code
+        self.end = end
+        self.summary = summary
+        self.running = running
+        self.requests = []
+        self.product_id = "B08N5WRWNW"
+
+    def __call__(self, request):
+        self.requests.append(request)
+        path = request.url.path
+        if path.endswith("/runs"):
+            if self.start_code == 307:
+                return httpx.Response(307, headers={"Location": "https://outside.invalid/secret"})
+            if self.start_code != 201:
+                return httpx.Response(self.start_code)
+            data = json.loads(request.content)
+            if "productId" in data:
+                self.product_id = data["productId"]
+            else:
+                self.product_id = data["productUrls"][0].rsplit("/", 1)[1]
+            return self.run("RUNNING" if self.running else self.end, 201)
+        if path.endswith("/abort"):
+            return self.run("ABORTING")
+        if path.endswith("/TestRun0001"):
+            if self.end == "poll-timeout":
+                raise httpx.ReadTimeout("mock timeout", request=request)
+            return self.run(self.end)
+        if path.endswith("/OUTPUT_SUMMARY"):
+            return httpx.Response(200, json=self.summary if self.summary is not None else {
+                "status": "SUCCEEDED", "itemsStored": len(dataset_rows(self.product_id)), "isPartial": False,
+            })
+        if path.endswith("/items"):
+            return httpx.Response(200, json=dataset_rows(self.product_id))
+        raise AssertionError(path)
+
+    @staticmethod
+    def run(status, code=200):
+        return httpx.Response(code, json={"data": {
+            "id": "TestRun0001", "status": status, "defaultDatasetId": "TestDataset01",
+            "defaultKeyValueStoreId": "TestStore01", "usageTotalUsd": 0.0123,
+        }})
+
+
+class ProviderTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, SETTINGS))
+        self.settings = ApifySettings.from_env()
+        self.amazon = normalize_marketplace_url(AMAZON)
+        self.plan = choose_provider(self.settings, self.amazon)
+
+    def collect(self, transport, updates=None):
+        provider = ApifyClient(TOKEN, transport=httpx.MockTransport(transport))
+        self.addCleanup(provider.close)
+        if updates is None:
+            updates = []
+        with patch("backend.apify_reviews.time.sleep"):
+            return provider.collect(self.plan, self.settings, lambda stage, **kwargs: updates.append(stage))
+
+    def test_canonicalization_and_provider_plans(self):
+        self.assertEqual(self.amazon.url, "https://www.amazon.in/dp/B08N5WRWNW")
+        flipkart = normalize_marketplace_url(FLIPKART)
+        self.assertEqual(flipkart.url, "https://www.flipkart.com/fixture-table/p/itm12345678?pid=KIT123456789")
+        plan = choose_provider(self.settings, flipkart)
+        self.assertEqual(plan.endpoint, "actor-tasks/TestFlipkartTask/runs")
+        self.assertEqual(plan.actor_input["maxReviews"], 20)
+        with patch.dict(os.environ, {"APIFY_REVIEW_LIMIT": "100", "APIFY_FLIPKART_TASK_ID": ""}):
+            production = ApifySettings.from_env()
+            self.assertEqual(choose_provider(production, self.amazon).limit, 50)
+            with self.assertRaisesRegex(AcquisitionError, "licensed review feed"):
+                choose_provider(production, flipkart)
+        with self.assertRaisesRegex(AcquisitionError, "Amazon India"):
+            choose_provider(self.settings, normalize_marketplace_url("https://www.amazon.com/dp/B08N5WRWNW"))
+        for url in (AMAZON.replace("www.amazon.in", "www.amazon.in.attacker.org"),
+                    AMAZON.replace("www.amazon.in", "www.amazon.in@attacker.org"),
+                    AMAZON.replace("www.amazon.in", "www.amazon.in:443"),
+                    FLIPKART + "&pid=KIT987654321", "https://amzn.in/short"):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                normalize_marketplace_url(url)
+
+    def test_actor_contract_caps_provenance_and_normalization(self):
+        transport = FakeTransport()
+        updates = []
+        rows, provenance = self.collect(transport, updates)
+        requests = transport.requests
+        self.assertEqual(updates, ["starting", "running", "retrieving"])
+        self.assertTrue(all(req.url.host == "api.apify.com" and req.url.scheme == "https" for req in requests))
+        self.assertTrue(all(req.headers["Authorization"] == f"Bearer {TOKEN}" for req in requests))
+        self.assertTrue(all(TOKEN not in str(req.url) for req in requests))
+        self.assertEqual(requests[0].url.params["maxTotalChargeUsd"], "0.25")
+        self.assertEqual(requests[0].url.params["timeout"], "30")
+        self.assertEqual(requests[0].url.params["build"], "1.1.9")
+        self.assertEqual(requests[0].url.params["forcePermissionLevel"], "LIMITED_PERMISSIONS")
+        self.assertEqual(requests[0].url.params["restartOnError"], "false")
+        options = json.loads(requests[0].content)
+        self.assertEqual(options["maxReviewsPerProduct"], 20)
+        self.assertFalse(options["proxyConfiguration"]["useApifyProxy"])
+        self.assertEqual(requests[-1].url.params["limit"], "20")
+        self.assertAlmostEqual(provenance["providerCostUsd"], 0.0123)
+        records, title, listing = normalize_reviews(rows, self.amazon, 20)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(title, "Integration-test listing")
+        self.assertEqual(listing, {"listingRating": 4.2, "listingReviewCount": 120})
+        self.assertEqual(records[0].review_date.isoformat(), "2025-01-10")
+        self.assertEqual(records[0].helpful_votes, 3)
+        self.assertIs(records[0].verified_purchase, True)
+        self.assertIsNone(records[1].review_date)
+        self.assertIsNone(records[1].verified_purchase)
+        self.assertIsNone(records[1].reviewer_id)
+
+    def test_listing_images_accept_only_marketplace_https_image_hosts(self):
+        rows = dataset_rows(self.amazon.product_id)
+        rows[0]["productImageUrl"] = "https://m.media-amazon.com@other.example/image.jpg"
+        rows[1]["productImage"] = "https://m.media-amazon.com/images/I/test.jpg"
+        _, _, listing = normalize_reviews(rows, self.amazon, 20)
+        self.assertEqual(listing["listingImageUrl"], rows[1]["productImage"])
+        rows[1]["productImage"] = "https://m.media-amazon.com:443/images/I/test.jpg"
+        _, _, listing = normalize_reviews(rows, self.amazon, 20)
+        self.assertNotIn("listingImageUrl", listing)
+
+    def test_normalization_rejects_bad_metadata_and_fingerprints_explicit_profiles(self):
+        flipkart = normalize_marketplace_url(FLIPKART)
+        self.assertEqual(normalize_reviews([{
+            "productId": flipkart.item_id, "productUrl": flipkart.url, "reviewText": "Fine for work.",
+            "rating": 3, "certifiedBuyer": True,
+        }], flipkart, 20)[0][0].verified_purchase, True)
+        base = {"productAsin": self.amazon.product_id, "reviewText": "Works with the original cable.", "rating": 5,
+                "reviewerProfileUrl": "https://www.amazon.in/gp/profile/amzn1.account.EXAMPLEPROFILE"}
+        records, _, _ = normalize_reviews([base, {**base, "reviewText": "  Works with the original cable.  "}],
+                                           self.amazon, 20)
+        self.assertEqual(len(records), 1)
+        self.assertRegex(records[0].reviewer_id, r"^profile-[0-9a-f]{24}$")
+        for changes in ({"rating": True}, {"rating": 2.5}, {"reviewText": " "},
+                        {"reviewText": None, "reviewTitle": "Only a title"}, {"productAsin": "WRONGVALUE"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(AcquisitionError, "none had usable"):
+                normalize_reviews([{**base, **changes}], self.amazon, 20)
+
+    def test_rate_limit_redirect_billing_timeout_failed_and_empty(self):
+        cases = [
+            ({"start_code": 429}, 429), ({"start_code": 402}, 503), ({"start_code": 307}, 502),
+            ({"start_code": 403}, 502), ({"end": "poll-timeout"}, 504), ({"end": "TIMED-OUT"}, 504),
+            ({"end": "FAILED"}, 502),
+            ({"summary": {"status": "FAILED", "itemsStored": 0, "isPartial": False}}, 404),
+            ({"summary": {"status": "SUCCEEDED", "itemsStored": 3, "isPartial": True}}, 502),
+            ({"summary": {"status": "SUCCEEDED", "itemsStored": 3, "isPartial": False}}, 502),
+        ]
+        for parameters, status in cases:
+            with self.subTest(parameters=parameters):
+                transport = FakeTransport(**parameters)
+                with self.assertRaises(AcquisitionError) as error:
+                    self.collect(transport)
+                self.assertEqual(error.exception.status, status)
+                self.assertEqual(sum(req.url.path.endswith("/runs") for req in transport.requests), 1)
+                self.assertEqual(sum(req.url.path.endswith("/abort") for req in transport.requests),
+                                 int(parameters.get("end") == "poll-timeout"))
+                self.assertFalse(any(req.url.host == "outside.invalid" for req in transport.requests))
+
+
+@unittest.skipUnless(MONGO_URI, "Set REVIEWTRUST_TEST_MONGO_URI for real MongoDB integration tests.")
+class LiveMarketplaceApiTests(unittest.TestCase):
+    def setUp(self):
+        db = "reviewtrust_test_" + uuid4().hex
+        mongo = MongoClient(MONGO_URI, serverSelectionTimeoutMS=2000)
+        self.addCleanup(mongo.close)
+        self.addCleanup(mongo.drop_database, db)
+        self.ledger = mongo[db]["marketplace_budget"]
+        self.enterContext(patch.dict(os.environ, {
+            **SETTINGS, "REVIEWTRUST_MONGO_URI": MONGO_URI, "REVIEWTRUST_MONGO_DB": db, "REVIEWTRUST_MODEL": "",
+            "REVIEWTRUST_PUBLIC_ORIGIN": ORIGIN,
+        }))
+        self.client = self.enterContext(TestClient(app))
+        _, self.owner = register(self.client, "Owner")
+        _, self.other = register(self.client, "Other")
+
+    def post(self, url, headers=None):
+        return self.client.post("/api/analyze/url/live", headers=headers or self.owner, data={"url": url})
+
+    def status(self, job_id, headers=None):
+        return self.client.get(f"/api/marketplace/jobs/{job_id}", headers=headers or self.owner)
+
+    def test_live_path_mongo_model_exports_cache_and_isolation(self):
+        def completed(url):
+            response = self.post(url)
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(response.json()["stage"], "queued")
+            job = response.json()["id"]
+            self.assertEqual(self.status(job, self.other).status_code, 404)
+            self.assertEqual(self.status(job).json()["stage"], "complete")
+            detail = self.client.get(f"/api/analyses/{job}", headers=self.owner)
+            self.assertEqual(detail.status_code, 200, detail.text)
+            self.assertNotIn(TOKEN, detail.text)
+            return detail.json()
+
+        fake = FakeTransport(running=False)
+        with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token: ApifyClient(
+            token, transport=httpx.MockTransport(fake),
+        )):
+            amazon = completed(AMAZON)
+            flipkart = completed(FLIPKART)
+            cached = completed(AMAZON)
+            blocked = self.post(AMAZON, self.other)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(sum(req.url.path.endswith("/runs") for req in fake.requests), 2)
+        self.assertTrue(cached["reviewAcquisition"]["cacheHit"])
+        self.assertEqual(cached["reviewAcquisition"]["requestCostUsd"], 0)
+        self.assertEqual(cached["reviewAcquisition"]["retrievedAt"], amazon["reviewAcquisition"]["retrievedAt"])
+        for entry in (amazon, flipkart, cached):
+            self.assertEqual(entry["totalReviews"], 2)
+            self.assertEqual(entry["modelName"], "Logistic Regression")
+            self.assertEqual(entry["screening"]["threshold"], 49)
+            self.assertEqual(entry["reviewAcquisition"]["retrievedCount"], 2)
+            self.assertEqual(entry["reviewAcquisition"]["providerRows"], 4)
+            self.assertEqual(entry["provenance"].split(" · ")[0], "Apify")
+            self.assertIn("heuristicCoverage", entry["analyzedReviews"][0])
+        analysis = f"/api/analyses/{amazon['id']}"
+        csv = self.client.get(f"{analysis}/report/csv", headers=self.owner)
+        self.assertIn("codingfrontend/amazon-reviews-scraper", csv.text)
+        self.assertTrue(self.client.get(f"{analysis}/report/pdf", headers=self.owner).content.startswith(b"%PDF-"))
+        self.assertEqual(len(self.client.get("/api/analyses", headers=self.owner).json()["entries"]), 3)
+        self.assertEqual(self.client.get("/api/analyses", headers=self.other).json()["entries"], [])
+        self.assertEqual(self.client.delete(analysis, headers=self.owner).json(), {"deleted": 1})
+        self.assertEqual(self.status(amazon["id"]).status_code, 404)
+
+    def test_failure_saves_no_analysis_and_does_not_fall_back(self):
+        invalid = self.post("https://example.org/dp/B08N5WRWNW")
+        self.assertEqual(invalid.status_code, 422)
+        with patch.dict(os.environ, {"APIFY_API_TOKEN": ""}):
+            self.assertEqual(self.post(AMAZON).status_code, 503)
+        with patch.dict(os.environ, {"APIFY_AUTHORIZED_MARKETPLACES": ""}):
+            self.assertIn("authorized review source", self.post(AMAZON).json()["detail"])
+        with patch.dict(os.environ, {"APIFY_FLIPKART_TASK_ID": ""}):
+            self.assertIn("licensed review feed", self.post(FLIPKART).json()["detail"])
+        with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token: ApifyClient(
+            token, transport=httpx.MockTransport(FakeTransport(start_code=429)),
+        )), patch("backend.main.load_snapshot") as snapshot:
+            job = self.post(AMAZON).json()["id"]
+            self.assertEqual(self.status(job).json()["errorStatus"], 429)
+            snapshot.assert_not_called()
+        self.assertEqual(self.status(job).json()["stage"], "failed")
+        self.assertEqual(self.client.get(f"/api/analyses/{job}", headers=self.owner).status_code, 404)
+
+    def test_budget_is_atomic_under_concurrent_requests(self):
+        config = ApifySettings.from_env()
+
+        def reserve(_):
+            try:
+                reserve_budget(self.ledger, config)
+                return True
+            except AcquisitionError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            self.assertEqual(sum(pool.map(reserve, range(12))), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

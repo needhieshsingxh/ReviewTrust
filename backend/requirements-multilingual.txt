@@ -1,0 +1,5 @@
+# Optional offline IndicTrans2 runtime. Install after requirements.txt.
+ctranslate2==4.6.0
+sentencepiece==0.2.1
+indic-nlp-library==0.92
+sacremoses==0.1.1

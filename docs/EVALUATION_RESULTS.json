@@ -1,0 +1,234 @@
+{
+  "dataset": "Deceptive Opinion Spam Corpus v1.4 (Ott et al.)",
+  "datasetDigest": "c55b0844ae46f612369f647dc6ea83aa0f19c523dd67b1439319980f39c6ce25",
+  "seed": 42,
+  "sklearnVersion": "1.6.1",
+  "selectedModel": "Linear SVM",
+  "removedRows": 4,
+  "conflictingLabelRows": 0,
+  "positiveLabel": "deceptive",
+  "labelOrder": [
+    "truthful",
+    "deceptive"
+  ],
+  "splits": {
+    "train": {
+      "reviews": 957,
+      "hotels": [
+        "conrad",
+        "fairmont",
+        "hardrock",
+        "homewood",
+        "hyatt",
+        "intercontinental",
+        "james",
+        "knickerbocker",
+        "monaco",
+        "omni",
+        "sheraton",
+        "talbott"
+      ],
+      "truthful": 477,
+      "deceptive": 480
+    },
+    "validation": {
+      "reviews": 320,
+      "hotels": [
+        "amalfi",
+        "ambassador",
+        "hilton",
+        "swissotel"
+      ],
+      "truthful": 160,
+      "deceptive": 160
+    },
+    "test": {
+      "reviews": 319,
+      "hotels": [
+        "affinia",
+        "allegro",
+        "palmer",
+        "sofitel"
+      ],
+      "truthful": 159,
+      "deceptive": 160
+    }
+  },
+  "models": [
+    {
+      "name": "Dummy",
+      "validation": {
+        "accuracy": 0.5,
+        "precision": 0.5,
+        "recall": 1.0,
+        "f1": 0.6666666666666666,
+        "confusionMatrix": [
+          [
+            0,
+            160
+          ],
+          [
+            0,
+            160
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.5015673981191222,
+        "precision": 0.5015673981191222,
+        "recall": 1.0,
+        "f1": 0.6680584551148225,
+        "confusionMatrix": [
+          [
+            0,
+            159
+          ],
+          [
+            0,
+            160
+          ]
+        ]
+      }
+    },
+    {
+      "name": "Naive Bayes",
+      "validation": {
+        "accuracy": 0.871875,
+        "precision": 0.8606060606060606,
+        "recall": 0.8875,
+        "f1": 0.8738461538461538,
+        "confusionMatrix": [
+          [
+            137,
+            23
+          ],
+          [
+            18,
+            142
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.8683385579937304,
+        "precision": 0.8782051282051282,
+        "recall": 0.85625,
+        "f1": 0.8670886075949367,
+        "confusionMatrix": [
+          [
+            140,
+            19
+          ],
+          [
+            23,
+            137
+          ]
+        ]
+      }
+    },
+    {
+      "name": "Logistic Regression",
+      "validation": {
+        "accuracy": 0.884375,
+        "precision": 0.89171974522293,
+        "recall": 0.875,
+        "f1": 0.8832807570977917,
+        "confusionMatrix": [
+          [
+            143,
+            17
+          ],
+          [
+            20,
+            140
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.8495297805642633,
+        "precision": 0.8589743589743589,
+        "recall": 0.8375,
+        "f1": 0.8481012658227848,
+        "confusionMatrix": [
+          [
+            137,
+            22
+          ],
+          [
+            26,
+            134
+          ]
+        ]
+      }
+    },
+    {
+      "name": "Linear SVM",
+      "validation": {
+        "accuracy": 0.890625,
+        "precision": 0.8980891719745223,
+        "recall": 0.88125,
+        "f1": 0.889589905362776,
+        "confusionMatrix": [
+          [
+            144,
+            16
+          ],
+          [
+            19,
+            141
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.8495297805642633,
+        "precision": 0.8589743589743589,
+        "recall": 0.8375,
+        "f1": 0.8481012658227848,
+        "confusionMatrix": [
+          [
+            137,
+            22
+          ],
+          [
+            26,
+            134
+          ]
+        ]
+      }
+    },
+    {
+      "name": "Random Forest",
+      "validation": {
+        "accuracy": 0.84375,
+        "precision": 0.8571428571428571,
+        "recall": 0.825,
+        "f1": 0.8407643312101911,
+        "confusionMatrix": [
+          [
+            138,
+            22
+          ],
+          [
+            28,
+            132
+          ]
+        ]
+      },
+      "test": {
+        "accuracy": 0.8150470219435737,
+        "precision": 0.8344370860927153,
+        "recall": 0.7875,
+        "f1": 0.8102893890675241,
+        "confusionMatrix": [
+          [
+            134,
+            25
+          ],
+          [
+            34,
+            126
+          ]
+        ]
+      }
+    }
+  ]
+}

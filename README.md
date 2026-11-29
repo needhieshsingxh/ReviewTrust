@@ -1,133 +1,239 @@
-# AI-Based Detection and Analysis of Deceptive Product Reviews for E-Commerce Platforms
+# ReviewTrust
 
-> **Final-Year B.Tech Computer Science & Engineering Project Prototype**  
-> A transparent, explainable review analysis web application designed for e-commerce reliability evaluation.
+**AI-Based Detection and Analysis of Deceptive Product Reviews for E-Commerce Platforms**
 
----
+A final-year B.Tech CSE research application. ReviewTrust screens review text with a calibrated model and presents heuristics as supplementary evidence. Establishing fraud requires independent evidence. The default research model uses Amazon campaign-linked reviewer proxies. The Ott hotel model remains a reproducible baseline. [Research methodology and limitations](docs/RESEARCH.md)
 
-## 📌 Project Overview
+## Run a local demonstration
 
-This prototype analyzes product reviews to detect manipulative patterns, bot-generated templates, sentiment inconsistencies, and suspicious reviewer activities. It generates an explainable **Product Trust Score (0–100)** and calculates an **Estimated Adjusted Rating** based on verified genuine customer feedback.
+Use Node.js 22 or 24, a Python 3.12 installation with venv support, and a MongoDB server. The following commands use Bash from the repository root.
 
-### Core Capabilities:
-1. **Product Trust Score (0–100):** Transparent composite reliability index.
-2. **Review Credibility Classification:** Categorizes reviews into *Likely Genuine (0–39)*, *Uncertain (40–69)*, and *Suspicious (70–100)*.
-3. **Multi-Signal Heuristic Analysis:**
-   - **Text Similarity & Duplicates:** Jaccard token and bi-gram overlap clustering.
-   - **Sentiment Polarity:** Lexicon-based scoring with negation and intensifier handling.
-   - **Rating-Text Mismatch:** Identification of contradictory star ratings vs written reviews.
-   - **Temporal Burst Anomalies:** Detection of statistically abnormal review spikes on specific dates.
-   - **Reviewer Behaviour & Velocity:** Multi-review posting velocity and rating uniformity.
-   - **Promotional Spam & Repetition:** Detection of coupon solicitations and repeated phrases.
-4. **Estimated Adjusted Rating:** Dynamic star rating recalculation filtering out flagged anomalous reviews.
-5. **Interactive Analytics:** Rating distribution, sentiment breakdown, extracted topic keywords, and filterable review tables.
+For this release, use `bash scripts/setup-local.sh --multilingual --artifact-dir /path/to/trusted-artifacts --archive --indic` to install dependencies, import checksum-pinned fitted artifacts from a trusted local copy, and install the optional archive and translation checkpoint. The checked-in Python constraints pin transitive packages. The script installs from public package registries and pinned asset locations. It does not run training. Step 2 below documents how the research team originally produced the artifacts.
 
----
+1. Install the locked frontend and Python dependencies.
 
-## 🛠️ Technology Stack
+   ```sh
+   npm ci
+   python3 -m venv .venv
+   . .venv/bin/activate
+   python -m pip install -r backend/requirements.txt
+   ```
 
-- **Framework:** Next.js 14 (App Router) + TypeScript
-- **Styling:** Tailwind CSS with CSS Variables supporting persistent **Light & Dark Mode**
-- **Icons:** `lucide-react`
-- **State Management:** React Context (`AnalysisContext`) + `sessionStorage`
-- **Analysis Engine:** Pure deterministic TypeScript modules in `lib/analysis/` (Zero external paid AI APIs, zero Python dependencies for this prototype)
+2. Download the research corpora and train both models.
 
----
+   ```sh
+   mkdir -p backend/datasets
+   curl -fL 'https://codeload.github.com/fredybotas/Fake-review-detection/zip/0f768e76564ef283e5621539aa5b9c81b2f6fb2a' \
+     -o backend/datasets/ott-v1.4.zip
+   sha256sum backend/datasets/ott-v1.4.zip
+   python -m backend.train --dataset backend/datasets/ott-v1.4.zip
+   ```
 
-## 🚀 How to Run Locally
+   The ZIP SHA-256 is `5907ccd8fb0d7d932a521695e8e232403c37cbd1eeab9c283869216f86017c56`. The trainer accepts the complete v1.4 ZIP or an extracted copy and writes `backend/artifacts/model.joblib` and `backend/artifacts/model.json`. The release is CC BY-NC-SA 3.0. [Dataset mirror and original attribution](https://github.com/fredybotas/Fake-review-detection/tree/0f768e76564ef283e5621539aa5b9c81b2f6fb2a)
 
-### 1. Prerequisites
-- **Node.js:** v18.0.0 or higher (v20+ recommended)
-- **npm:** v9.0.0 or higher
+   The Amazon trainer reads the March 2026 author-published release and the preserved Ott corpus and artifact. Download the author-hosted ZIP directly or open the release page and click the first CSV ZIP link. Save it as `backend/datasets/amazon-2026.csv.zip`. Both downloads are public and worked without credentials in the validation run. [Amazon data release](https://github.com/bretthollenbeck/fake-reviews-data)
 
-### 2. Installation
-```bash
-# Clone or navigate to project directory
-cd "Final Year Project"
+   ```sh
+   curl -fL --retry 4 -C - \
+     'https://bretthollenbeckcom.wordpress.com/wp-content/uploads/2026/03/public_reviews_dataset_cleaned.csv_.zip' \
+     -o backend/datasets/amazon-2026.csv.zip
+   sha256sum backend/datasets/amazon-2026.csv.zip
+   OPENBLAS_NUM_THREADS=1 python -m backend.train_amazon \
+     --dataset backend/datasets/amazon-2026.csv.zip \
+     --ott-dataset backend/datasets/ott-v1.4.zip
+   ```
 
-# Install dependencies
-npm install
+   The Amazon ZIP SHA-256 is `d8021fa8adb8664324eee2645d14a740e182ec778ef2be423f804a5fa4c5e7a8`. The second trainer writes `backend/artifacts/amazon-model.joblib` and `backend/artifacts/amazon-model.json`. With both artifacts present, FastAPI serves the Amazon model when it beats the Ott and dummy classifiers on Amazon validation average precision. The Ott artifact runs by default if the Amazon artifact is absent or fails that comparison. Set `REVIEWTRUST_MODEL=backend/artifacts/model.joblib` to run the original Ott baseline. Data and fitted models are kept in ignored local directories.
+
+3. Start MongoDB. You can use an existing local instance or start the official container.
+
+   ```sh
+   docker run -d --name reviewtrust-mongo --rm -p 127.0.0.1:27017:27017 \
+     -v reviewtrust-mongo:/data/db mongo:8.0.16
+   ```
+
+   On x86 hosts without AVX, set `REVIEWTRUST_MONGO_URI` to a reachable MongoDB server. The verification host used a temporary MongoDB 4.4.29 instance on loopback.
+
+4. If needed, copy `.env.example` to `.env` or merge the documented settings into your existing file. Start FastAPI, then start Next.js in a second terminal.
+
+   ```sh
+   . .venv/bin/activate
+   python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --env-file .env --no-proxy-headers --no-access-log
+   ```
+
+   ```sh
+   npm run dev -- --hostname 127.0.0.1
+   ```
+
+   Open [ReviewTrust locally](http://127.0.0.1:3000). Check the model and MongoDB connection at [API health](http://127.0.0.1:8000/api/health).
+
+5. Create an account with **Sign in → Create an account**, then open **Analyze**. On localhost, paste an Amazon.com URL or select an archive example, then click **Analyze Product**. Amazon India and Flipkart URLs continue to default to the live source. You can choose the source explicitly. Download the PDF and CSV or reopen the result from **History**. Manual reviews, CSV, configured snapshots and the 169-review synthetic demo remain available. **Evaluation** shows the active deployment and both research studies.
+
+## Release deployment
+
+Use a long-running Node.js service for the Next.js standalone server and a separate long-running FastAPI CPU service with one worker. Keep MongoDB and FastAPI private. For an AVX-capable x86-64 host, `compose.yml` includes MongoDB 8.0, distinct database administrator and application users, readiness checks, and read-only mounts for research assets. On a host without AVX, use an external supported MongoDB deployment over TLS and run the Node and Python services directly or in separate containers. [MongoDB platform requirements](https://www.mongodb.com/docs/v8.0/administration/production-notes/) · [Next.js standalone deployment](https://nextjs.org/docs/app/getting-started/deploying)
+
+1. Use the asset installer above or inject the verified local model files as read-only mounts. Use only trusted files with the expected SHA-256 fingerprints. Joblib artifacts can execute code while loading. Keep the Amazon archive on approved loopback demonstrations and leave the corpus volume empty on a public deployment.
+2. Copy `deploy/production.env.example` to ignored `.env.production`. Set the browser HTTPS origin and two independent URL-safe MongoDB passwords. Use `docker compose --env-file .env.production up --build -d`. The MongoDB initializer runs on a fresh volume. Use the database's credential rotation procedures for an existing initialized volume.
+3. Terminate TLS at a reverse proxy that forwards to the frontend's loopback port. Allow at least 125 seconds for the upstream analysis response. Keep query strings out of access logs, particularly the Google callback and product URL handoff. Set the registered Google redirect to `<public-origin>/api/reviewtrust/auth/google/callback` and retain the exact same browser-facing origin in FastAPI.
+4. For a native standalone Node deployment, run the following commands after dependency installation. Set the private API origin before the build if it differs from the default.
+
+   ```sh
+   npm run build
+   cp -a .next/static .next/standalone/.next/static
+   HOSTNAME=127.0.0.1 PORT=3000 node .next/standalone/server.js
+   ```
+
+Reserve about 3 GiB for the API container when the local translator is enabled. The tested warm worker retained about 945 MiB after using IndicTrans2, compared with about 191 MiB before translation. Each extra worker has its own model and cache. Start CPU sizing with two threads available for translation and monitor cold-start latency and RSS under load. The local worker uses one translation slot, bounded batches and a 55-second deadline. Authenticated local analyses have three concurrent slots per API process, and requests are rate-limited by account and peer. Gemini calls remain capped and explicit. The API reports real stages through an owner-scoped, short-lived status record. [Release verification](docs/IMPLEMENTATION_STATUS.md#final-year-v2-release-checkpoint)
+
+Use the same-origin rewrite when exposing the frontend on a managed Node hosting service, and keep the Python service and database on private networking. FastAPI with local IndicTrans2 is suited to a persistent CPU service with a read-only volume. Short-lived serverless functions face cold-start memory, model-download, and timeout constraints. Public live Amazon India and Flipkart acquisition remains blocked pending authorized review feeds.
+
+## Screening and experimental indicators
+
+New analyses use the unrounded ML score. The released Amazon artifact flags scores at or above **49/100**, selected on the Amazon validation partition. A different model artifact uses a labeled unvalidated cutoff of 50. Missing dates or reviewer activity cannot lower the ML decision. The dashboard and exports show whether supporting heuristic checks had enough observations.
+
+**Experimental Product Trust Score** is 100 minus the mean ML screening score of the submitted batch. **Experimental Adjusted Rating** is the mean rating below the cutoff, or unavailable if no review qualifies. These indicators summarize model output and do not verify review authenticity or product reliability. Saved 65/35 analyses retain their original scoring version.
+
+To reproduce the operating point and the subsequent frozen external check using the original artifacts, run the commands below from the project root. The external CSV is the authors' public CC BY 4.0 deposit, with SHA-256 `c521f868ba929b6839609b47a4911dadc180bfb3d7105eda6a64180e19398b9f`. [Author deposit](https://osf.io/29euc/)
+
+```sh
+curl --http1.1 -fL --retry 4 --retry-all-errors -C - 'https://osf.io/download/et8g2/' \
+  -o backend/datasets/external-smartphone.csv
+OPENBLAS_NUM_THREADS=1 python -m backend.train_screening \
+  --dataset backend/datasets/amazon-2026.csv.zip \
+  --output backend/artifacts/screening-selection.json
+OPENBLAS_NUM_THREADS=1 python -m backend.evaluate_screening_external \
+  --dataset backend/datasets/external-smartphone.csv \
+  --amazon-dataset backend/datasets/amazon-2026.csv.zip \
+  --selection backend/artifacts/screening-selection.json \
+  --output backend/artifacts/screening-reproduced.json
+cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduced.json
 ```
 
-### 3. Start Development Server
-```bash
-npm run dev
+[Screening methodology and experimental results](docs/RESEARCH.md#screening-correction-and-release-decision) · [Machine-readable results](docs/SCREENING_EVALUATION_RESULTS.json)
+
+### Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `REVIEWTRUST_MONGO_URI` | `mongodb://127.0.0.1:27017` | Backend connection string |
+| `REVIEWTRUST_MONGO_DB` | `reviewtrust` | Backend database name |
+| `REVIEWTRUST_MODEL` | Automatic selection | Override with a local artifact path |
+| `REVIEWTRUST_SNAPSHOTS` | `backend/snapshots` | Backend path to permitted review snapshots |
+| `REVIEWTRUST_API_ORIGIN` | `http://127.0.0.1:8000` | Frontend rewrite target. Set before build and start for a different backend origin |
+| `REVIEWTRUST_PUBLIC_ORIGIN` | `http://127.0.0.1:3000` | Exact browser-facing Next.js origin. Use HTTPS outside loopback |
+| `REVIEWTRUST_SESSION_HOURS` | `168` | Absolute cookie and server session lifetime, 1–720 hours |
+| `GOOGLE_OAUTH_CLIENT_ID` | Unset | Optional Google Web application client ID |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Unset | Optional server-only Google Web application secret |
+| `APIFY_API_TOKEN` | Unset | Server-only Apify API token with access to the selected Actor or task and its outputs |
+| `APIFY_AUTHORIZED_MARKETPLACES` | Unset | Comma-separated subset of `amazon-in,flipkart` whose feed may be used for screening, storage, and report export |
+| `APIFY_AMAZON_TASK_ID` | Unset | Optional licensed Amazon India task, in place of the pinned public Actor |
+| `APIFY_FLIPKART_TASK_ID` | Unset | Licensed Flipkart feed task required for automatic Flipkart analysis |
+| `APIFY_REVIEW_LIMIT` | `100` | Maximum review rows per product. Set to `20` for the initial live pilot. The public Amazon Actor has a lower ceiling of 50 |
+| `APIFY_MAX_RUN_USD` | `0.50` | Per-run Apify charge limit sent with each Actor or task start |
+| `APIFY_DAILY_BUDGET_USD` | `2.00` | Application reservations per UTC day, shared by deployments using this MongoDB database |
+| `APIFY_RUN_TIMEOUT_SECONDS` | `160` | Provider execution timeout, configurable from 15 to 300 seconds |
+| `APIFY_CACHE_TTL_SECONDS` | `0` | Reuse this browser's authorized completed retrieval for up to this age. Set only where the terms permit reuse |
+
+Model artifacts are loaded at backend startup. Restart FastAPI after training or changing the model. Load only artifacts you generated or obtained from a trusted source. Provide credentials through environment variables.
+
+## Input formats and marketplace access
+
+A UTF-8 CSV needs `review_text` and a whole-number `rating` from 1 to 5. Optional columns are `review_id`, `review_date` (YYYY-MM-DD), `reviewer_id`, `product_id`, `helpful_votes` and `verified_purchase` (`true` or `false`). Use unique review IDs containing letters, digits, dots, hyphens, underscores or tildes, or omit the field to generate IDs. Leave unknown metadata blank. Quoted commas, quotes and multiline text are supported. Limits are 300 reviews, 8,000 characters per review, 600,000 combined review characters and 2 MB per CSV.
+
+**Historical Amazon.com research archive.** The URL form matches an exact Amazon.com ASIN against the pinned ZIP installed in step 2. Try `https://www.amazon.com/dp/B01LSUQSB0` or `https://www.amazon.com/dp/B076F5P28T`. The backend selects at most 50 of the newest usable, distinct archived reviews for the exact ASIN and runs the same analysis engine. The dashboard and reports identify the Hollenbeck release, the authors' collection period, and the posting dates of the sample. The code reads the original text locally for inference and persists aggregate output. Archive lookup is available on loopback. An unknown ASIN or unsupported marketplace returns an explicit error. [Author release](https://github.com/bretthollenbeck/fake-reviews-data)
+
+**Automatic retrieval** accepts full HTTPS Amazon India product links with a 10-character ASIN and Flipkart product links containing `/p/itm…`. For Flipkart, the `pid` identifies the variant when supplied. ReviewTrust removes tracking parameters, resolves the ID locally, and sends the canonical product URL to the Apify API. The backend does not fetch submitted URLs, resolve shortened links, or follow provider redirects. The URL flow polls real retrieval status. A successful run shows the provider, product metadata when available, retrieval time, usable review count, and review analyses. Errors preserve the entered URL and require a separate choice to use an authorized upload or snapshot.
+
+1. Confirm a published license, documented API terms, or an agreement covers the selected feed and its use for collection, analysis, storage, and export. A published grant covering those activities is sufficient for the application allowlist. For Amazon India, the configured public Actor is `codingfrontend/amazon-reviews-scraper` build `1.1.9` with proxy use disabled. Its Store listing is marked under maintenance. A licensed task can replace that Actor. Flipkart's public W3 Actor uses a restricted review-list route. Use an authorized feed exposed through an Apify task for Flipkart. [Amazon Actor](https://apify.com/codingfrontend/amazon-reviews-scraper) · [Flipkart robots rules](https://www.flipkart.com/robots.txt) · [Provider assessment](docs/RESEARCH.md#apify-marketplace-integration)
+2. Configure the server environment or add the settings to the ignored root `.env`, including `APIFY_API_TOKEN`, the authorized marketplaces and task IDs as applicable, and `APIFY_REVIEW_LIMIT=20` for the initial pilot. Start FastAPI with the command in the local setup above. Live retrieval requires the released Amazon Logistic Regression artifact at cutoff 49. Manual, CSV, and snapshot analysis also support the preserved Ott artifact.
+3. Keep the paid pilot private. The app reserves the whole per-run cap before each uncached request, including failed or timed-out requests. Confirm provider charges and applicable Apify platform usage and provider account limits in Console. An accepted provider request can incur charges even if no result is saved. Keep reuse disabled unless the feed permits it. The dashboard identifies a reused result and preserves the time it originally came from the provider.
+
+**Licensed task contract.** The task must accept `productUrl`, `productId`, `marketplace` (`amazon-in` or `flipkart`), and `maxReviews`. It should pin its own vetted build in Apify. It writes one row per review to the default dataset with `productId`, `reviewText`, and a whole-number `rating` from 1 to 5. Supply a stable `reviewId`, `reviewDate` (ISO date), `verifiedPurchase` (Boolean), `helpfulVotes`, `productTitle`, `productRating`, `totalReviews`, and `productPrice` when available. Omit unknown fields. A Flipkart item-level row can include `productUrl` containing the requested variant PID. The default Key-value store must contain `OUTPUT_SUMMARY` with `status` (`SUCCEEDED` or `FAILED`), `itemsStored` (review row count), and `isPartial` (Boolean). Use zero rows for a clean no-results response, and report barriers or incomplete data accurately. ReviewTrust rejects incomplete or inconsistent outputs. [Apify task run API](https://docs.apify.com/api/v2/actor-task-runs-post)
+
+**Authorized CSV and snapshot modes** accept the existing supported marketplace HTTPS product URLs, including supported Amazon locales for these offline modes. Select **Authorized CSV** to attach a file or **Configured snapshot** to use an existing server-side snapshot.
+
+To configure a URL-only lookup, place a permitted CSV and a matching JSON provenance file in the snapshot directory. The JSON must contain a `source` string identifying the data and should include the provider, date and license or permission as applicable.
+
+```text
+backend/snapshots/
+  amazon/
+    <ASIN>.csv
+    <ASIN>.json
+  flipkart/
+    <PID-or-ITM-ID>.csv
+    <PID-or-ITM-ID>.json
 ```
 
-Open your browser and navigate to:
-```
-http://localhost:3000
+When the CSV contains `product_id`, it must match the URL. Otherwise the uploader or snapshot curator supplies the association. The app records the selected input provenance. The repository includes no marketplace snapshots. The live acceptance status and verification outcomes are in the implementation log. [Implementation status](docs/IMPLEMENTATION_STATUS.md#apify-url-analysis)
+
+## Architecture and privacy
+
+Next.js at the repository root serves the UI and forwards same-origin requests to FastAPI. FastAPI performs validation, TF-IDF model inference, heuristic scoring, aggregation and report generation. The typed frontend mapper supplies the compatibility fields used by the original dashboard. PyMongo stores analysis records with the model name, dataset digest, scoring version and review provenance.
+
+FastAPI owns account registration and session validation. MongoDB stores salted Argon2id password hashes, SHA-256 digests of random 256-bit session tokens, and account-owned analyses. The browser receives a host-only, HTTP-only, SameSite=Lax cookie, marked Secure with a `__Host-` prefix over HTTPS. New logins rotate the current browser session, logout revokes it, and expiry is enforced on each request. Next.js proxies the API under the same browser origin. FastAPI verifies the exact configured Origin for private mutations and scopes analysis, job status, history, detail, reports, and deletes by account ID. Only the account-specific active analysis ID is stored in session storage.
+
+Sign in at the address specified by `REVIEWTRUST_PUBLIC_ORIGIN`. With the documented Uvicorn flags, password attempts are limited by account and the server-observed peer in MongoDB. A local Next.js proxy can share a peer bucket across browsers. If deploying behind a trusted proxy that replaces forwarded headers, configure client address handling at that boundary. Restrict FastAPI and MongoDB to the private network. Keep API keys on the server. Password registration uses an email as a sign-in identifier and does not send verification or recovery mail.
+
+**Saved analysis history.** Filter by marketplace or inclusive UTC date range, and search by product name or identifier. Reopen an entry or download its CSV/PDF from history. Selection persists across pages within the current filters, up to 200 entries at a time. Single, bulk, and clear-all actions delete the matching MongoDB analysis documents with their embedded review text. Clear all includes reports outside the displayed filters. A retrieval already in progress can finish and create a new entry afterward. Previously downloaded files and independently operated provider storage are outside the local history deletion.
+
+**Product comparison.** Sign in and open **Compare**, choose two entries with **Compare selected** in history, or start from **Compare product** on a dashboard. Each side accepts a URL or a saved analysis. URL inputs use the existing automatic source or the explicitly selected configured snapshot. Saved selections reuse the aggregates loaded from private history without running inference or requesting reviews again. The comparison links to both complete dashboards and exports a PDF and CSV with aggregate results. No extra configuration is needed.
+
+For a local historical comparison with the pinned Amazon archive installed, enter `https://www.amazon.com/dp/B01LSUQSB0` and `https://www.amazon.com/dp/B076F5P28T`. Each sample is historical and has its own review posting dates. Archive topics are unavailable under the aggregate-only workflow. Compare reports distinguish sample collection dates, provider retrieval time, and the analysis timestamp when those dates are available.
+
+Run `node scripts/testComparisonBrowser.mjs` against a disposable local demo database with the pinned archive installed. The script creates two test accounts and uses Chrome at `/usr/bin/google-chrome` by default. Set `REVIEWTRUST_TEST_ORIGIN` to the demo origin and `REVIEWTRUST_PLAYWRIGHT_MODULE` to the installed Playwright Core module if it is outside the project. Set `REVIEWTRUST_CHROME` for a different Chrome path.
+
+Comparability checks use the model name and training data fingerprint, scoring version and cutoff, source provenance, and sample coverage. Coverage is flagged when one sample is at least twice as large and differs by at least 20 reviews, or when shares of the same archive differ by at least 25 percentage points and one is at least twice the other. These are display rules for context. The experimental indicators describe the reviewed samples. Product quality requires separate evidence.
+
+**Legacy browser history.** On the same browser and site origin previously used for ReviewTrust, sign in to the account that should own the old reports. Open **Profile → Import to my account** and confirm. The server matches the original browser token digest and permanently binds the claim to the signed-in account. An interrupted import can be retried by that account. Clearing the original browser token before claiming removes the only supported proof for those records.
+
+### Multilingual review screening
+
+ReviewTrust detects language per review. It uses native-script routing, Hindi and Marathi cues, a conservative Romanized Hindi lexicon and the local `py3langid` classifier. English goes directly to screening. For supported Indic text, offline IndicTrans2 translates into English before the existing classifier and supplementary heuristics run. The dashboard displays coverage, and review details can switch between the original and assessed English text. Review distributions, ratings, sentiment, topics and trust indicators use the assessed subset. An unassessed review retains its original text when permitted and has no model score.
+
+Install the optional local CPU runtime and pinned weights from the repository root using the same Python environment as FastAPI.
+
+```sh
+python -m pip install -r backend/requirements.txt -r backend/requirements-multilingual.txt
+python -m backend.indic_translation
 ```
 
-### 4. Production Build & Start
-```bash
-# Create optimized production build
-npm run build
+The installer checks SHA-256 hashes and keeps approximately 856 MB of model files in the ignored `backend/artifacts/indictrans2` directory. Set `REVIEWTRUST_INDIC_MODEL_PATH` to use a different directory. The model loads on the first translation and uses CPU INT8 computation with two inference threads. Native-script routes cover Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Punjabi in Gurmukhi, Malayalam and Kannada. Hinglish uses a finite Romanized Hindi vocabulary and preserves detected technical terms and numbers. Short, ambiguous or unsupported input can remain unassessed. The backend caps translated reviews at 64 per analysis and 1,200 characters per review, runs offline microbatches of eight and allows up to 55 seconds for local translation. Eligible manual and CSV translations use an account-scoped, 15-minute in-process cache. [IndicTrans2 checkpoint](https://huggingface.co/adalat-ai/ct2-rotary-indictrans2-indic-en-dist-200M)
 
-# Start production server
-npm run start
-```
+Set `GEMINI_ALLOW_TRANSLATION=true` only after approving the paid project for this use. A separate per-batch consent is required for standalone manual and CSV input. Gemini receives eligible text only when local translation fails or is unavailable, up to 16 reviews per analysis. Historical Amazon, marketplace URLs, snapshots and URL-attached CSV reviews always stay local during language processing. The historical archive exports aggregate coverage only.
 
-### 5. Run Heuristic Engine Unit Tests
-```bash
-# Run the 8-suite test pipeline
+The classifier was fitted on English reviews. Functional language tests check routing, meaning, numbers, negation and consistency with purpose-written English references. Multilingual fraud detection and translated sentiment accuracy remain unvalidated.
+
+Run `python -m backend.tests.test_multilingual` for the scored fixture and timings. Set `REVIEWTRUST_TEST_INDIC=1` when running the backend suite to include real offline translation. Run `node scripts/testMultilingualBrowser.mjs` against a disposable demo database with Chrome, Playwright Core and `pdftotext`. The browser test uses the shared fixture and makes one aggregate-only Gemini summary request.
+
+### Optional Gemini summaries
+
+Set `GEMINI_API_KEY` in the ignored repository-root `.env` and start FastAPI with `--env-file .env`. The default `GEMINI_MODEL` is `gemini-3.1-flash-lite`. Use **Open AI review summary** on a dashboard or **Open AI comparison summary** for a saved pair. Opening checks MongoDB. **Generate** makes a provider call only if a summary has yet to be saved. PDF and CSV exports use the existing cache. Deleting an analysis removes its summary and summaries of any pair that included it.
+
+The bundled demonstration sends a bounded sample of synthetic review excerpts. Standalone manual and CSV analyses send aggregate sample data by default. To enable excerpts for eligible user-provided reviews, confirm the project uses approved Gemini Paid Services, set `GEMINI_ALLOW_USER_REVIEW_TEXT=true`, restart FastAPI, and obtain authorization from the person requesting generation. They must confirm permission and absence of private or sensitive information before generation. Email addresses, phone-like numbers, URLs and obvious instruction text are filtered, and review IDs stay local. The filters cannot identify every form of private information. Comparisons send aggregate observations only. Marketplace inputs and local historical research archives are excluded from external summarization. Google describes separate data handling for paid and unpaid Gemini services. [Gemini terms](https://ai.google.dev/gemini-api/terms)
+
+Gemini selects exact excerpts and documented observations. The server validates references and choices, renders pattern counts and sentiment from saved results, and uses those results for the review scores and screening decisions. Summaries show examples from the analyzed sample. The feature uses a 40-second provider read timeout, at most 24 review excerpts, and a 1,200-token output cap. There is no automatic retry. New requests are limited to five per account and 20 per server-observed peer in each 10-minute window. Gemini quota and project billing apply separately. [Gemini structured output](https://ai.google.dev/gemini-api/docs/structured-output) · [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing)
+
+For the live verification, run `node scripts/testAISummaryBrowser.mjs` against a disposable local demo database with the pinned archive installed and Gemini configured. It requires Chrome, Playwright Core and `pdftotext`, creates a test account, makes two Gemini generation requests using demonstration and constructed test data, and reopens both results on a mobile viewport. Use the same test origin and Chrome settings documented for comparison.
+
+### Optional Google sign-in
+
+1. In Google Cloud **Google Auth Platform**, configure **Branding** and **Audience**. If the app is in testing mode, add the Google accounts that will test it.
+2. Under **Clients → Create client**, choose **Web application**. Add the exact callback `<REVIEWTRUST_PUBLIC_ORIGIN>/api/reviewtrust/auth/google/callback` under **Authorized redirect URIs**. For the default local origin, use `http://127.0.0.1:3000/api/reviewtrust/auth/google/callback`.
+3. Set `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` in the backend environment or ignored `.env`. Restart FastAPI. The sign-in and registration pages show **Continue with Google** when both are configured.
+
+Google sign-in uses a one-time browser-bound state, PKCE, and a nonce, verifies the signed ID token, and identifies returning Google users by Google subject. A matching email does not automatically link a Google login to a password account. Sign in with the method originally used to register. ReviewTrust keeps no Google access or refresh tokens. [Google web-server setup](https://developers.google.com/identity/protocols/oauth2/web-server) · [Google ID token verification](https://developers.google.com/identity/openid-connect/openid-connect)
+
+## Verification
+
+```sh
 npm run test:engine
-
-# Run the 169 vs 10 dataset consistency test
 npm run test:consistency
+node --import tsx scripts/verifyTestCases.mjs
+python -m unittest discover -s backend/tests -v
+REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27017 python -m unittest discover -s backend/tests -v
+npm run build
+node scripts/testLiveServer.mjs
 ```
 
----
-
-## 🗺️ Application Routes
-
-| Route | Page | Purpose |
-|---|---|---|
-| `/` | **Home** | Project overview, sample preview card, 3-step workflow, and capability grid |
-| `/analyze` | **Analyze** | 3-tab input interface (Manual review editor, CSV drag & drop, Product URL) |
-| `/processing` | **Processing** | Honest 8-stage progress pipeline visualizer |
-| `/dashboard` | **Dashboard** | Full analysis report: Trust score, adjusted rating, KPI pattern cards, charts, topics, and filterable table |
-| `/review/[id]` | **Review Details** | Granular investigation screen with 6 heuristic signal cards and human-readable trigger reasons |
-
----
-
-## 🎯 Recommended Professor Demonstration Flow
-
-1. **Home (`/`)**:
-   - Introduce the project title, problem statement (deceptive reviews on e-commerce platforms), and academic disclaimer.
-   - Show the sample Trust Score preview card.
-   - Click **"Analyze a Product"**.
-2. **Analyze (`/analyze`)**:
-   - **Tab 1 (Manual Reviews):** Click **"Load Demo Reviews (15)"** to demonstrate interactive review editing and validation.
-   - **Tab 2 (CSV Upload):** Click **"Use Demo CSV (169 Reviews)"** to show CSV schema validation.
-   - **Tab 3 (Product URL):** Show the deliberate Phase 2 roadmap guidance explaining planned live scraping.
-   - Return to Tab 2 and click **"Analyze CSV Dataset"**.
-3. **Processing (`/processing`)**:
-   - Watch the 8-stage deterministic progress tracker execute.
-4. **Dashboard (`/dashboard`)**:
-   - Explain the calculated **Product Trust Score (74/100)** and **Estimated Adjusted Rating (4.1 → 4.4)**.
-   - Inspect the **6 Suspicious Pattern KPI Cards** (Duplicates, Mismatches, Temporal Bursts, Unusual Reviewers, Extreme Sentiment, Promotional Phrasing).
-   - Show the **Extracted Topic Keywords** (Positive vs Negative).
-   - Filter the table by **"Suspicious"** or search for specific terms.
-   - Click **"Inspect"** on any flagged review card.
-5. **Review Details (`/review/[id]`)**:
-   - Walk through the 6 detected heuristic signal cards and the explainable **"Why this review was evaluated"** triggers.
-   - Click **"Back to Dashboard"**.
-6. **Theme Switcher**:
-   - Click the Moon/Sun toggle in the navbar to showcase dark and light themes.
-
----
-
-## 📋 Limitations & Phase 2 Roadmap
-
-| Current Prototype (Phase 1) | Planned Research System (Phase 2) |
-|---|---|
-| Deterministic TypeScript heuristic algorithms | Supervised Machine Learning (Scikit-Learn / TF-IDF / SVM / Random Forest) |
-| In-memory & `sessionStorage` persistence | MongoDB database with review repository storage |
-| Synthetic demo datasets & CSV uploads | Automated marketplace scraping (Amazon / Flipkart) via Headless Chrome |
-| Prototype heuristic weights | Scientifically trained and cross-validated research model |
-
----
-
-## 👥 Team
-- Final-Year B.Tech Computer Science & Engineering Team
+The real database tests create disposable `reviewtrust_test_*` databases. Train both bundles to run all cases. The original model-specific API regressions use the Ott bundle. Set `REVIEWTRUST_TEST_OTT_MODEL` if the Ott artifact is stored elsewhere. The route smoke test expects both servers on their default ports. [Implementation status and verification results](docs/IMPLEMENTATION_STATUS.md) · [Amazon metrics JSON](docs/AMAZON_EVALUATION_RESULTS.json) · [Ott metrics JSON](docs/EVALUATION_RESULTS.json)

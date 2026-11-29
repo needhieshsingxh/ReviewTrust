@@ -1,0 +1,594 @@
+import json
+import logging
+import os
+import re
+import time
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from threading import BoundedSemaphore
+from typing import Annotated, Callable, Literal
+from urllib.parse import urlsplit
+from uuid import uuid4
+from zipfile import BadZipFile
+
+import joblib
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from pymongo import DESCENDING, MongoClient
+from pymongo.errors import PyMongoError
+
+from .acquisition_jobs import cached_reviews, job_document, reserve_budget, run_marketplace_job, stores
+from .ai import metadata as ai_metadata
+from .ai_cache import cached_summary, create_summary, delete_summaries
+from . import amazon_archive
+from .apify_reviews import AcquisitionError, ApifySettings, choose_provider
+from .auth import Owner, Settings, initialize_indexes, rate_limit, router as auth_router
+from .comparison import PROJECTION as COMPARISON_PROJECTION, comparison_report
+from .google_login import router as google_router
+from .intake import load_snapshot, marketplace_product, normalize_marketplace_url, read_csv
+from .multilingual import analyze_multilingual, clear_translation_cache, external_configured
+from .reports import csv_report, pdf_report
+from .schemas import MAX_FILE_BYTES, ManualInput, Review, prepare_reviews
+from .screening import load_study, policy_for_artifact
+
+LOGGER = logging.getLogger(__name__)
+BACKEND = Path(__file__).resolve().parent
+BODY_LIMIT = 4_000_000
+ANALYSIS_ID = re.compile(r"[a-f0-9]{32}")
+LOCAL_ANALYSIS_SLOTS = BoundedSemaphore(3)
+
+
+class LimitRequestBody:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope["path"]
+        if path.startswith("/api/analyze/"):
+            limit, detail = BODY_LIMIT, "Request exceeds 4 MB. Reduce the review batch."
+        elif path.startswith("/api/auth/") or path == "/api/analyses/delete" or path.endswith("/ai-summary"):
+            limit, detail = 16_384, "Request exceeds 16 KB."
+        else:
+            await self.app(scope, receive, send)
+            return
+
+        buffer = bytearray()
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            buffer.extend(message.get("body", b""))
+            if len(buffer) > limit:
+                response = JSONResponse({"detail": detail}, status_code=413)
+                await response(scope, receive, send)
+                return
+            more = message.get("more_body", False)
+
+        body_delivered = False
+
+        async def replay():
+            nonlocal body_delivered
+            if body_delivered:
+                return await receive()
+            body_delivered = True
+            return {"type": "http.request", "body": bytes(buffer), "more_body": False}
+
+        await self.app(scope, replay, send)
+
+
+def load_bundle(artifact):
+    if not artifact.is_file():
+        return None
+    try:
+        bundle = joblib.load(artifact)
+        if "model" not in bundle or "evaluation" not in bundle:
+            raise ValueError("Missing model or evaluation")
+        return bundle
+    except Exception:
+        LOGGER.exception("The trained model artifact %s could not be loaded.", artifact.name)
+        return None
+
+
+@asynccontextmanager
+async def lifespan(app):
+    app.state.auth = Settings.from_env()
+    app.state.auth_ready = False
+    directory = BACKEND / "artifacts"
+    paths = {"ott": directory / "model.joblib", "amazon": directory / "amazon-model.joblib"}
+    studies = {name: load_bundle(path) for name, path in paths.items()}
+    configured = os.environ.get("REVIEWTRUST_MODEL")
+    amazon = studies["amazon"]
+    use_amazon = amazon and amazon["evaluation"].get("recommendedForDeployment")
+    active_study = "amazon" if use_amazon else "ott"
+    bundle = studies[active_study]
+    artifact = paths[active_study]
+
+    if configured:
+        artifact = Path(configured)
+        known_study = next((name for name, known in paths.items() if known.resolve() == artifact.resolve()), None)
+        bundle = studies[known_study] if known_study else load_bundle(artifact)
+        if bundle is not None:
+            study = bundle["evaluation"].get("study", "ott")
+            if study in studies:
+                studies[study] = bundle
+    app.state.bundle = bundle
+    app.state.screening_study = load_study()
+    app.state.screening = policy_for_artifact(app.state.screening_study, artifact if bundle else None)
+    app.state.evaluations = {name: entry["evaluation"] for name, entry in studies.items() if entry is not None}
+    client = MongoClient(
+        os.environ.get("REVIEWTRUST_MONGO_URI", "mongodb://127.0.0.1:27017"),
+        serverSelectionTimeoutMS=2000,
+    )
+    app.state.collection = client[os.environ.get("REVIEWTRUST_MONGO_DB", "reviewtrust")]["analyses"]
+    try:
+        initialize_indexes(app.state.collection.database)
+        app.state.auth_ready = True
+        app.state.collection.create_index([("owner", 1), ("analysisDate", DESCENDING), ("_id", DESCENDING)])
+        jobs, ledger = stores(app.state.collection)
+        jobs.create_index("expiresAt", expireAfterSeconds=0)
+        ledger.create_index("expiresAt", expireAfterSeconds=0)
+        app.state.collection.database.ai_summaries.create_index("expiresAt", expireAfterSeconds=0)
+        app.state.collection.database.ai_summaries.create_index([("owner", 1), ("analysisIds", 1)])
+        app.state.collection.database.analysis_progress.create_index("expiresAt", expireAfterSeconds=0)
+    except PyMongoError:
+        LOGGER.warning("MongoDB was unavailable at startup. Check REVIEWTRUST_MONGO_URI.")
+    try:
+        yield
+    finally:
+        client.close()
+
+
+app = FastAPI(title="ReviewTrust", version="1.0", lifespan=lifespan)
+app.add_middleware(LimitRequestBody)
+app.include_router(auth_router)
+app.include_router(google_router)
+
+
+@app.middleware("http")
+async def private_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "private, no-store"
+    if request.url.path.startswith("/api/auth/"):
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(_request, exception):
+    errors = []
+    for issue in exception.errors()[:5]:
+        location = " › ".join(f"row {part + 1}" if isinstance(part, int) else str(part) for part in issue["loc"])
+        errors.append(f"{location}: {issue['msg']}")
+    return JSONResponse({"detail": " ".join(errors)}, status_code=422)
+
+
+@app.exception_handler(PyMongoError)
+async def database_unavailable(_request, _exception):
+    return JSONResponse(
+        {"detail": "History storage is unavailable. Check the MongoDB connection and try again."},
+        status_code=503,
+    )
+
+
+def require_model(request):
+    bundle = request.app.state.bundle
+    if bundle is None:
+        raise HTTPException(503, "Train the Ott baseline or Amazon research model as documented in the README, then restart FastAPI.")
+    return bundle
+
+
+def begin_analysis(request: Request, owner: Owner):
+    rate_limit(request, "analysis-intake", email=owner, limit=60, account_limit=15)
+    identity = request.headers.get("x-reviewtrust-progress")
+    if identity and not ANALYSIS_ID.fullmatch(identity):
+        raise HTTPException(422, "Invalid analysis progress identifier.")
+    progress = request.app.state.collection.database.analysis_progress
+    key = f"{owner}:{identity}"
+
+    def update(stage):
+        if identity:
+            progress.update_one({"_id": key, "owner": owner}, {"$set": {
+                "stage": stage, "expiresAt": datetime.now(timezone.utc) + timedelta(minutes=15),
+            }}, upsert=True)
+
+    if not LOCAL_ANALYSIS_SLOTS.acquire(blocking=False):
+        raise HTTPException(429, "Local analysis is busy. Wait for an analysis to finish and try again.",
+                            headers={"Retry-After": "5"})
+    try:
+        update("validating")
+        yield update
+    finally:
+        LOCAL_ANALYSIS_SLOTS.release()
+
+
+LocalProgress = Annotated[Callable[[str], None], Depends(begin_analysis)]
+
+
+@app.get("/api/analysis-progress/{identity}")
+def analysis_progress(request: Request, owner: Owner, identity: str):
+    if not ANALYSIS_ID.fullmatch(identity):
+        raise HTTPException(404, "Analysis progress is unavailable.")
+    progress = request.app.state.collection.database.analysis_progress.find_one(
+        {"_id": f"{owner}:{identity}", "owner": owner}, {"_id": 0, "stage": 1},
+    )
+    if not progress:
+        raise HTTPException(404, "Analysis progress is unavailable.")
+    return progress
+
+
+def save_analysis(request, owner, records, *, progress, archive=None, allow_external=False, **metadata):
+    try:
+        reviews = prepare_reviews(records)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    result = analyze_multilingual(
+        reviews, require_model(request), owner=owner, screening=request.app.state.screening,
+        allow_external=allow_external and archive is None,
+        progress=progress,
+        remote_budget=lambda: rate_limit(request, "external-translation", email=owner, limit=20, account_limit=5),
+        **metadata,
+    )
+    if archive:
+        # Keep derived results only. The research release does not separately license review-text redistribution.
+        result.update(reviewArchive=archive, analyzedReviews=[], unassessedReviews=[], positiveTopics=[], negativeTopics=[])
+    result["id"] = uuid4().hex
+    progress("saving")
+    request.app.state.collection.insert_one({"_id": result["id"], "owner": owner, **result})
+    progress("saved")
+    return result
+
+
+def load_analysis(request, owner, analysis_id):
+    if not ANALYSIS_ID.fullmatch(analysis_id):
+        raise HTTPException(404, "Analysis was not found in your history.")
+    result = request.app.state.collection.find_one(
+        {"_id": analysis_id, "owner": owner}, {"_id": 0, "owner": 0},
+    )
+    if result is None:
+        raise HTTPException(404, "Analysis was not found in your history.")
+    return result
+
+
+def parse_upload(file):
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(422, "Upload a file with a .csv extension.")
+    try:
+        return read_csv(file.file.read(MAX_FILE_BYTES + 1))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@app.get("/api/health")
+def health(request: Request):
+    return {"modelReady": request.app.state.bundle is not None,
+            "mongoReady": bool(request.app.state.collection.database.client.admin.command("ping").get("ok"))}
+
+
+@app.get("/api/evaluation")
+def evaluation(request: Request, study: Literal["active", "ott", "amazon"] = "active"):
+    evaluations = request.app.state.evaluations
+    if study == "active":
+        report = require_model(request)["evaluation"]
+        return {
+            **report, "availableStudies": list(evaluations), "activeScreening": request.app.state.screening,
+            "screeningStudy": request.app.state.screening_study,
+        }
+    report = evaluations.get(study)
+    if report is None:
+        raise HTTPException(404, "That research artifact is unavailable. Train the corresponding model and restart FastAPI.")
+    return report
+
+
+@app.post("/api/analyze/manual", status_code=201)
+def manual(request: Request, body: ManualInput, owner: Owner, progress: LocalProgress):
+    return save_analysis(
+        request, owner, body.reviews, source="Manual entry", marketplace="Manual Input",
+        product_name=body.productName or "Manual Review Analysis",
+        allow_external=body.allowExternalTranslation,
+        progress=progress,
+    )
+
+
+@app.get("/api/translation/status")
+def translation_status(owner: Owner):
+    return {"externalTranslationAvailable": external_configured()}
+
+
+@app.post("/api/analyze/csv", status_code=201)
+def csv_upload(request: Request, owner: Owner, progress: LocalProgress, file: Annotated[UploadFile, File()],
+               allowExternalTranslation: Annotated[bool, Form()] = False):
+    return save_analysis(
+        request, owner, parse_upload(file), source="CSV upload", marketplace="Uploaded CSV",
+        product_name="CSV Review Analysis", provenance="User-supplied review CSV",
+        allow_external=allowExternalTranslation, progress=progress,
+    )
+
+
+@app.post("/api/analyze/demo", status_code=201)
+def demo(request: Request, owner: Owner, progress: LocalProgress):
+    with (BACKEND.parent / "data" / "demoReviews.json").open(encoding="utf-8") as stream:
+        records = [Review.model_validate(review) for review in json.load(stream)]
+    return save_analysis(
+        request, owner, records, source="Synthetic demo", marketplace="Demonstration",
+        product_name="Demo Wireless Headphones X1", is_demo=True, provenance="Bundled synthetic demo dataset",
+        progress=progress,
+    )
+
+
+@app.post("/api/analyze/url", status_code=201)
+def url_analysis(
+    request: Request, owner: Owner, progress: LocalProgress, url: Annotated[str, Form(max_length=2048)],
+    file: Annotated[UploadFile | None, File()] = None,
+):
+    try:
+        marketplace, product_id = marketplace_product(url.strip())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+    if file is not None:
+        records = parse_upload(file)
+        provenance = "User-supplied permitted CSV associated with this URL"
+    else:
+        root = Path(os.environ.get("REVIEWTRUST_SNAPSHOTS", BACKEND / "snapshots"))
+        try:
+            records, provenance = load_snapshot(root, marketplace, product_id)
+        except FileNotFoundError as error:
+            raise HTTPException(404, str(error)) from error
+        except (OSError, ValueError):
+            LOGGER.exception("Could not read the configured review snapshot")
+            raise HTTPException(503, "The configured review snapshot is invalid. Check its CSV and source metadata.")
+
+    if any(record.product_id and record.product_id.upper() != product_id for record in records):
+        raise HTTPException(422, "A CSV product_id differs from the ID in the URL. Upload reviews for this product.")
+    return save_analysis(
+        request, owner, records, source="Marketplace URL", marketplace=marketplace,
+        product_name=f"{marketplace} product {product_id}", product_id=product_id, provenance=provenance,
+        progress=progress,
+    )
+
+
+@app.post("/api/analyze/url/archive", status_code=201)
+def archived_url_analysis(request: Request, owner: Owner, progress: LocalProgress,
+                          url: Annotated[str, Form(max_length=2048)]):
+    if urlsplit(request.app.state.auth.origin).hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise HTTPException(403, "The historical research archive is available for local demonstrations.")
+    try:
+        product = normalize_marketplace_url(url.strip())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if product.site != amazon_archive.SITE:
+        raise HTTPException(422, "This archive covers Amazon.com listings. Use an Amazon.com example or select a different review source.")
+
+    require_model(request)
+    progress("archive-lookup")
+    try:
+        match = amazon_archive.lookup(product)
+    except FileNotFoundError as error:
+        raise HTTPException(503, "The Amazon research archive is missing. Install the pinned Amazon ZIP as documented in the README.") from error
+    except (OSError, ValueError, BadZipFile) as error:
+        raise HTTPException(503, "The Amazon research archive could not be verified or read. Check the ZIP and its checksum in the README.") from error
+    if match is None:
+        raise HTTPException(404, f"ASIN {product.product_id} has no usable reviews in this archive. Try an example ASIN.")
+    records, title, archive = match
+    return save_analysis(
+        request, owner, records, archive=archive, source="Historical Amazon archive",
+        marketplace=product.marketplace, product_name=title, product_id=product.product_id,
+        provenance=f"{amazon_archive.SOURCE} · {amazon_archive.COLLECTION}",
+        progress=progress,
+    )
+
+
+@app.post("/api/analyze/url/live", status_code=202)
+def start_live_analysis(
+    request: Request, background: BackgroundTasks, owner: Owner, url: Annotated[str, Form(max_length=2048)],
+):
+    try:
+        product = normalize_marketplace_url(url.strip())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+    state = request.app.state
+    try:
+        settings = ApifySettings.from_env()
+        plan = choose_provider(settings, product)
+        model = require_model(request)
+        if (model["evaluation"].get("study") != "amazon"
+                or model["evaluation"].get("selectedModel") != "Logistic Regression"
+                or state.screening != {"method": "ml-only", "threshold": 49, "source": "Amazon validation"}):
+            raise AcquisitionError(503, "Live retrieval requires the released Amazon Logistic Regression artifact at cutoff 49.")
+        previous = cached_reviews(state.collection, owner, product, plan, settings)
+        jobs, ledger = stores(state.collection)
+        if previous is None:
+            reserve_budget(ledger, settings)
+    except AcquisitionError as error:
+        raise HTTPException(error.status, error.detail) from error
+
+    job_id = uuid4().hex
+    jobs.insert_one(job_document(job_id, owner, product, plan, settings.run_timeout))
+    background.add_task(run_marketplace_job, state, job_id, owner, product, plan, settings, previous)
+    return {"id": job_id, "stage": "queued", "marketplace": product.marketplace,
+            "productId": product.product_id, "reviewLimit": plan.limit}
+
+
+@app.get("/api/marketplace/jobs/{job_id}")
+def live_status(request: Request, owner: Owner, job_id: str):
+    if not ANALYSIS_ID.fullmatch(job_id):
+        raise HTTPException(404, "This retrieval job was not found.")
+    collection = request.app.state.collection
+    jobs, _ = stores(collection)
+    job = jobs.find_one({"_id": job_id, "owner": owner})
+    if job is None:
+        raise HTTPException(404, "This retrieval job was not found.")
+    public = ("stage", "marketplace", "productId", "reviewLimit", "providerStatus",
+              "retrievedCount", "analysisId", "detail", "errorStatus")
+    result = {"id": job_id, **{key: job[key] for key in public if key in job}}
+    if job["stage"] == "complete" and not collection.find_one({"_id": job_id, "owner": owner}, {"_id": 1}):
+        raise HTTPException(404, "This retrieval result was deleted from your history.")
+    if job["stage"] not in {"complete", "failed"} and (
+        job["stage"] == "screening" or time.time() >= job["deadline"]
+    ):
+        # Recover a completed analysis even if saving the final progress update failed.
+        saved = collection.find_one({"_id": job_id, "owner": owner}, {"totalReviews": 1})
+        if saved:
+            result.update(stage="complete", analysisId=job_id, retrievedCount=saved["totalReviews"])
+        elif time.time() >= job["deadline"]:
+            result.update(stage="failed", errorStatus=504,
+                          detail="The retrieval exceeded its time limit. Check Apify Console before retrying.")
+    return result
+
+
+HistoryMarketplace = Literal["Amazon", "Flipkart", "Manual Input", "Uploaded CSV", "Demonstration"]
+
+
+@app.get("/api/analyses")
+def history(
+    request: Request, owner: Owner, offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    search: Annotated[str, Query(max_length=100)] = "", marketplace: HistoryMarketplace | None = None,
+    start: date | None = None, end: date | None = None,
+):
+    if start and end and start > end:
+        raise HTTPException(422, "The start date must be on or before the end date.")
+    filters = {"owner": owner}
+    if value := search.strip():
+        match = {"$regex": re.escape(value), "$options": "i"}
+        filters["$or"] = [{"productName": match}, {"productId": match}]
+    if marketplace:
+        filters["marketplace"] = marketplace
+    if start or end:
+        filters["analysisDate"] = {}
+        if start:
+            filters["analysisDate"]["$gte"] = start.isoformat()
+        if end:
+            filters["analysisDate"]["$lte"] = end.isoformat() + "\uffff"
+    fields = ("id", "productName", "marketplace", "inputSource", "analysisDate", "trustScore", "totalReviews")
+    projection = {"_id": 0, **dict.fromkeys(fields, 1)}
+    cursor = request.app.state.collection.find(filters, projection)
+    entries = list(cursor.sort([("analysisDate", DESCENDING), ("_id", DESCENDING)]).skip(offset).limit(26))
+    return {"entries": entries[:25], "nextOffset": offset + 25 if len(entries) > 25 else None}
+
+
+AnalysisId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$", min_length=32, max_length=32)]
+
+
+@app.get("/api/analyses/comparison/options")
+def comparison_options(
+    request: Request, owner: Owner, offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    include: Annotated[list[AnalysisId] | None, Query(max_length=2)] = None,
+):
+    collection = request.app.state.collection
+    cursor = collection.find({"owner": owner}, COMPARISON_PROJECTION)
+    entries = list(cursor.sort([("analysisDate", DESCENDING), ("_id", DESCENDING)]).skip(offset).limit(26))
+    remaining = set(include or []) - {entry["id"] for entry in entries[:25]}
+    included = list(collection.find({"owner": owner, "_id": {"$in": list(remaining)}}, COMPARISON_PROJECTION)) if remaining else []
+    return JSONResponse(
+        {"entries": entries[:25], "included": included, "nextOffset": offset + 25 if len(entries) > 25 else None},
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+def comparison_pair(request, owner, left, right):
+    if left == right:
+        raise HTTPException(422, "Select two different analyses.")
+    records = {item["id"]: item for item in request.app.state.collection.find(
+        {"owner": owner, "_id": {"$in": [left, right]}}, COMPARISON_PROJECTION,
+    )}
+    if len(records) != 2:
+        raise HTTPException(404, "At least one analysis was not found in your history.")
+    return [records[left], records[right]]
+
+
+class SummaryConsent(BaseModel):
+    consent: Literal[True]
+
+
+@app.get("/api/analyses/comparison/ai-summary")
+def get_comparison_ai_summary(request: Request, owner: Owner, left: AnalysisId, right: AnalysisId):
+    items = comparison_pair(request, owner, left, right)
+    return ai_metadata(items, cached_summary(request, owner, [left, right]))
+
+
+@app.post("/api/analyses/comparison/ai-summary")
+def generate_comparison_ai_summary(request: Request, owner: Owner, left: AnalysisId, right: AnalysisId, body: SummaryConsent):
+    return create_summary(request, owner, comparison_pair(request, owner, left, right))
+
+
+@app.get("/api/analyses/comparison/report")
+def download_comparison(request: Request, owner: Owner, left: AnalysisId, right: AnalysisId, format_name: Literal["csv", "pdf"]):
+    first, second = comparison_pair(request, owner, left, right)
+    return Response(
+        comparison_report(first, second, format_name, cached_summary(request, owner, [left, right])),
+        media_type="text/csv" if format_name == "csv" else "application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="reviewtrust-comparison.{format_name}"',
+                 "Cache-Control": "private, no-store"},
+    )
+
+
+class BulkDelete(BaseModel):
+    ids: list[AnalysisId] = Field(min_length=1, max_length=200)
+
+
+def delete_history(request, owner, ids=None):
+    collection = request.app.state.collection
+    filters = {"owner": owner}
+    if ids is not None:
+        filters["_id"] = {"$in": ids}
+    # Reviews and export inputs are embedded in these documents.
+    deleted = collection.delete_many(filters).deleted_count
+    delete_summaries(request, owner, ids)
+    if deleted:
+        clear_translation_cache(owner)
+    return deleted
+
+
+@app.delete("/api/analyses")
+def clear_history(request: Request, owner: Owner):
+    return {"deleted": delete_history(request, owner)}
+
+
+@app.post("/api/analyses/delete")
+def bulk_delete(request: Request, owner: Owner, body: BulkDelete):
+    return {"deleted": delete_history(request, owner, list(set(body.ids)))}
+
+
+@app.delete("/api/analyses/{analysis_id}")
+def delete_analysis(request: Request, owner: Owner, analysis_id: str):
+    if not ANALYSIS_ID.fullmatch(analysis_id) or not delete_history(request, owner, [analysis_id]):
+        raise HTTPException(404, "Analysis was not found in your history.")
+    return {"deleted": 1}
+
+
+@app.get("/api/analyses/{analysis_id}")
+def detail(request: Request, owner: Owner, analysis_id: str):
+    return load_analysis(request, owner, analysis_id)
+
+
+@app.get("/api/analyses/{analysis_id}/report/{format_name}")
+def download(request: Request, owner: Owner, analysis_id: str, format_name: Literal["csv", "pdf"]):
+    result = load_analysis(request, owner, analysis_id)
+    if summary := cached_summary(request, owner, [analysis_id]):
+        result["aiSummary"] = summary
+    content = csv_report(result) if format_name == "csv" else pdf_report(result)
+    return Response(
+        content, media_type="text/csv" if format_name == "csv" else "application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="reviewtrust-{analysis_id}.{format_name}"'},
+    )
+
+
+@app.get("/api/analyses/{analysis_id}/ai-summary")
+def get_analysis_ai_summary(request: Request, owner: Owner, analysis_id: AnalysisId):
+    item = load_analysis(request, owner, analysis_id)
+    return ai_metadata([item], cached_summary(request, owner, [analysis_id]))
+
+
+@app.post("/api/analyses/{analysis_id}/ai-summary")
+def generate_analysis_ai_summary(request: Request, owner: Owner, analysis_id: AnalysisId, body: SummaryConsent):
+    return create_summary(request, owner, [load_analysis(request, owner, analysis_id)])

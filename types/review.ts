@@ -2,7 +2,7 @@ export interface Review {
   review_id: string;
   review_text: string;
   rating: number;
-  review_date: string;
+  review_date?: string;
   reviewer_id?: string;
   product_id?: string;
   helpful_votes?: number;

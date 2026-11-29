@@ -3,11 +3,11 @@
 import React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { screeningLabel } from "@/lib/screening";
 import { useAnalysis } from "@/context/AnalysisContext";
+import { ReviewText } from "@/components/ReviewLanguage";
 import {
   ArrowLeft,
-  ShieldAlert,
-  ShieldCheck,
   AlertTriangle,
   Copy,
   Scale,
@@ -19,17 +19,31 @@ import {
   HelpCircle,
   ThumbsUp,
   Info,
-  Sparkles,
 } from "lucide-react";
 
 export default function ReviewDetailPage() {
   const params = useParams();
   const router = useRouter();
   const reviewId = (params?.id as string) || "";
-  const { getAnalyzedReview } = useAnalysis();
+  const { analysisResult, status, error } = useAnalysis();
 
-  const review = getAnalyzedReview(reviewId);
+  const review = analysisResult?.analyzedReviews.find((item) => item.review_id === reviewId);
+  const unassessed = analysisResult?.unassessedReviews?.find((item) => item.review_id === reviewId);
+  if (status === "restoring") {
+    return <p role="status" className="mx-auto max-w-4xl px-4 py-16 text-center">Opening the active analysis…</p>;
+  }
 
+  if (!review && unassessed) {
+    return <div className="mx-auto max-w-4xl space-y-4 px-4 py-10">
+      <Link href="/dashboard" className="text-sm font-semibold text-primary hover:underline">Back to Dashboard</Link>
+      <section className="space-y-3 rounded-lg border border-border bg-card p-4 sm:p-6">
+        <h1 className="text-xl font-semibold">Unassessed review</h1>
+        <p className="text-sm text-muted-foreground">{unassessed.languageProcessing.reason} This review has no screening score.</p>
+        <p className="text-sm">{unassessed.review_id} · Original rating {unassessed.rating}/5</p>
+        <ReviewText original={unassessed.review_text} processing={unassessed.languageProcessing} />
+      </section>
+    </div>;
+  }
   if (!review) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
@@ -38,7 +52,7 @@ export default function ReviewDetailPage() {
         </div>
         <h2 className="text-xl font-bold text-foreground">Review Record Not Found</h2>
         <p className="text-xs text-muted-foreground">
-          Identifier "{reviewId}" does not exist in the active dataset.
+          {error || `Review ${reviewId} is unavailable in the active analysis.`}
         </p>
         <div className="pt-2">
           <Link
@@ -54,6 +68,15 @@ export default function ReviewDetailPage() {
   }
 
   const { signals, suspicionScore, classification, sentiment, sentimentScore, mainReasons } = review;
+  const screening = analysisResult?.screening;
+  const coverage = review.heuristicCoverage;
+  const coverageChecks = coverage ? [
+    ["Text similarity", coverage.similarity],
+    ["Temporal cadence", coverage.temporal],
+    ["Reviewer rating concentration", coverage.reviewerRatings],
+    ["Reviewer posting velocity", coverage.reviewerVelocity],
+  ] as const : [];
+
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -79,12 +102,10 @@ export default function ReviewDetailPage() {
             <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 flex items-center justify-between">
               <span>Review Content</span>
               <span className="text-[11px] font-normal text-muted-foreground">
-                {signals.reviewLength.wordCount} words
+                {signals.reviewLength.wordCount} words{review.translatedText ? " in screened English text" : ""}
               </span>
             </div>
-            <p className="text-base text-foreground leading-relaxed italic bg-muted/30 p-4 rounded-md border border-border">
-              "{review.review_text}"
-            </p>
+            <ReviewText key={review.review_id} original={review.review_text} translated={review.translatedText} processing={review.languageProcessing} />
           </div>
 
           {/* Metadata Grid */}
@@ -112,20 +133,18 @@ export default function ReviewDetailPage() {
                 <span className="text-muted-foreground block text-[10px]">Verified Purchase</span>
                 <span
                   className={`font-semibold flex items-center gap-1 mt-0.5 ${
-                    review.verified_purchase !== false
+                    review.verified_purchase === true
                       ? "text-emerald-600 dark:text-emerald-400"
                       : "text-amber-600 dark:text-amber-400"
                   }`}
                 >
-                  {review.verified_purchase !== false ? (
+                  {review.verified_purchase === true ? (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5" /> Verified
                     </>
-                  ) : (
-                    <>
-                      <XCircle className="w-3.5 h-3.5" /> Unverified
-                    </>
-                  )}
+                  ) : review.verified_purchase === false ? (
+                    <><XCircle className="w-3.5 h-3.5" /> Unverified</>
+                  ) : "Unavailable"}
                 </span>
               </div>
 
@@ -139,7 +158,7 @@ export default function ReviewDetailPage() {
               <div className="p-3 rounded-md bg-muted/40 border border-border">
                 <span className="text-muted-foreground block text-[10px]">Product ID</span>
                 <span className="font-mono text-foreground font-medium mt-0.5 block truncate">
-                  {review.product_id || "PROD_DEFAULT"}
+                  {review.product_id || analysisResult?.productId || "Unavailable"}
                 </span>
               </div>
 
@@ -147,7 +166,7 @@ export default function ReviewDetailPage() {
                 <span className="text-muted-foreground block text-[10px]">Helpful Votes</span>
                 <span className="font-semibold text-foreground flex items-center gap-1 mt-0.5">
                   <ThumbsUp className="w-3.5 h-3.5 text-muted-foreground" />
-                  {review.helpful_votes ?? 0}
+                  {review.helpful_votes ?? "Unavailable"}
                 </span>
               </div>
             </div>
@@ -170,14 +189,14 @@ export default function ReviewDetailPage() {
                     : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
                 }`}
               >
-                {classification}
+                {screeningLabel(classification, screening)}
               </span>
             </div>
 
             <div className="py-6 text-center">
-              <div className="text-xs text-muted-foreground">Review Suspicion Score</div>
+              <div className="text-xs text-muted-foreground">{screening ? "ML screening score" : "Historical suspicion score"}</div>
               <div className="text-5xl font-extrabold text-foreground tracking-tight mt-1">
-                {suspicionScore} <span className="text-lg font-normal text-muted-foreground">/ 100</span>
+                {suspicionScore.toFixed(1)} <span className="text-lg font-normal text-muted-foreground">/ 100</span>
               </div>
               <div className="w-full bg-muted h-2.5 rounded-full mt-4 overflow-hidden">
                 <div
@@ -195,10 +214,21 @@ export default function ReviewDetailPage() {
           </div>
 
           <div className="text-xs text-muted-foreground p-3 rounded bg-muted/40 border border-border space-y-1">
-            <div className="font-semibold text-foreground">Classification Scale:</div>
-            <div>• 0–39: Likely Genuine</div>
-            <div>• 40–69: Uncertain</div>
-            <div>• 70–100: Suspicious</div>
+            <p>{analysisResult?.modelName} {screening ? "score" : "component (65%)"} <strong className="text-foreground">{review.mlScore?.toFixed(2) ?? "Unavailable"}</strong></p>
+            <p>Heuristic {screening ? "points" : "component (35%)"} <strong className="text-foreground">{review.heuristicScore ?? "Unavailable"}</strong></p>
+            <p>{analysisResult?.modelDataset && `Calibrated on ${analysisResult.modelDataset}.`}</p>
+            <p className="pb-2">
+              {analysisResult?.modelPositiveLabel && `Model positive label: ${analysisResult.modelPositiveLabel}. `}
+              {screening ? "The model score is used for screening." : "The combined score is a historical research indicator."}
+            </p>
+            {screening ? (
+              <p>Flagged at {screening.threshold}/100 or above using the unrounded score. {screening.source}.</p>
+            ) : (
+              <>
+                <div className="font-semibold text-foreground">Historical classification bands</div>
+                <div>0–39 Likely Genuine · 40–69 Uncertain · 70–100 Suspicious</div>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -208,10 +238,20 @@ export default function ReviewDetailPage() {
         <div className="mb-4">
           <h3 className="text-base font-semibold text-foreground">Evaluated Review Signals</h3>
           <p className="text-xs text-muted-foreground">
-            Granular breakdown across the 6 analytical dimensions evaluated by the deterministic engine.
+            Heuristics describe available evidence. A check can have insufficient observations or run without finding a trigger.
           </p>
         </div>
 
+        {coverage && (
+          <dl className="mb-4 grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 rounded-md border border-border bg-muted/40 p-3 text-xs">
+            {coverageChecks.map(([label, available]) => (
+              <div key={label}>
+                <dt className="font-medium">{label}</dt>
+                <dd className="text-muted-foreground">{available ? "Assessed" : "Insufficient observations"}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {/* Signal 1: Similarity */}
           <div className="p-4 rounded-lg bg-card border border-border shadow-sm space-y-2">
@@ -229,17 +269,17 @@ export default function ReviewDetailPage() {
                     : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                 }`}
               >
-                {signals.textSimilarity.duplicateFlag
+                {coverage?.similarity === false ? "Unavailable" : signals.textSimilarity.duplicateFlag
                   ? "Duplicate Detected"
                   : `${signals.textSimilarity.level} Similarity (${(signals.textSimilarity.score * 100).toFixed(0)}%)`}
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              {signals.textSimilarity.duplicateFlag
+              {coverage?.similarity === false ? "A comparable batch review is required to check wording overlap." : signals.textSimilarity.duplicateFlag
                 ? `Matched duplicate template with ${signals.textSimilarity.similarReviewIds.length} other review(s) in active dataset.`
                 : signals.textSimilarity.level === "High"
                 ? `High token overlap with cluster of ${signals.textSimilarity.clusterSize} reviews.`
-                : "Phrasing and vocabulary exhibit unique, non-templated text structure."}
+                : "No strong wording overlap was detected in this batch."}
             </p>
           </div>
 
@@ -324,7 +364,7 @@ export default function ReviewDetailPage() {
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
                   signals.temporalPattern.isAnomaly
                     ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                    : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "bg-muted text-muted-foreground"
                 }`}
               >
                 {signals.temporalPattern.status}
@@ -334,7 +374,7 @@ export default function ReviewDetailPage() {
               {signals.temporalPattern.reason ||
                 (signals.temporalPattern.status === "Insufficient temporal data"
                   ? "Insufficient timeline data in dataset to establish a daily volume baseline."
-                  : `Submission date falls within standard historical posting cadence (${signals.temporalPattern.dateReviewCount} reviews).`)}
+                  : `The date did not reach the burst threshold in this batch (${signals.temporalPattern.dateReviewCount} reviews).`)}
             </p>
           </div>
 
@@ -352,16 +392,15 @@ export default function ReviewDetailPage() {
                     : "bg-muted text-foreground"
                 }`}
               >
-                {signals.reviewerActivity.status === "Unavailable"
-                  ? "Unavailable"
-                  : signals.reviewerActivity.status}
+                {coverage && !coverage.reviewerRatings && !coverage.reviewerVelocity
+                  ? "Insufficient observations" : signals.reviewerActivity.status}
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
               {signals.reviewerActivity.reason ||
                 (signals.reviewerActivity.status === "Unavailable"
-                  ? "Reviewer behaviour unavailable for this record."
-                  : `User posted ${signals.reviewerActivity.totalReviewsByUser || 1} review(s) with average rating ${signals.reviewerActivity.avgUserRating || review.rating}/5.`)}
+                  ? "Reviewer identifier unavailable for this record."
+                  : `This batch contains ${signals.reviewerActivity.totalReviewsByUser || 1} review(s) with average rating ${signals.reviewerActivity.avgUserRating || review.rating}/5.`)}
             </p>
           </div>
         </div>
@@ -372,7 +411,7 @@ export default function ReviewDetailPage() {
         <div className="flex items-center gap-2">
           <Info className="w-4 h-4 text-primary" />
           <h3 className="text-sm font-semibold text-foreground">
-            Assessment Explanation: Why this review was classified as {classification}
+            Heuristic evidence
           </h3>
         </div>
 
@@ -385,8 +424,21 @@ export default function ReviewDetailPage() {
           ))}
         </ul>
 
-        <div className="pt-3 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
-          <span>Engine: Explainable Deterministic Heuristics</span>
+        <div className="pt-3 border-t border-border space-y-2 text-xs text-muted-foreground">
+          <h4 className="font-semibold text-foreground">Model evidence</h4>
+          <p>Terms with the strongest directional influence on the base model for this review.</p>
+          {review.modelEvidence?.length ? (
+            <ul className="flex flex-wrap gap-2">
+              {review.modelEvidence.map((item) => (
+                <li key={item.term} className="rounded border border-border px-2 py-1">
+                  <strong className="text-foreground">{item.term}</strong> {item.direction} suspicion
+                </li>
+              ))}
+            </ul>
+          ) : <p>No informative terms were identified by the model.</p>}
+        </div>
+
+        <div className="pt-3 border-t border-border flex justify-end text-xs">
           <button
             onClick={() => router.push("/dashboard")}
             className="px-4 py-1.5 rounded bg-muted hover:bg-border text-foreground font-medium transition-colors"

@@ -1,0 +1,389 @@
+"""Apify client and provider-to-review mapping for authorized marketplace feeds."""
+
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from math import isfinite
+from urllib.parse import urlsplit
+
+import httpx
+from pydantic import ValidationError
+
+from .intake import normalize_marketplace_url
+from .schemas import MAX_BATCH_TEXT, MAX_REVIEWS, Review
+
+LOGGER = logging.getLogger(__name__)
+API_ROOT = "https://api.apify.com/v2/"
+IMAGE_HOSTS = {
+    "m.media-amazon.com", "images-na.ssl-images-amazon.com", "images-eu.ssl-images-amazon.com",
+    "rukminim1.flixcart.com", "rukminim2.flixcart.com", "rukminim3.flixcart.com", "rukminim4.flixcart.com",
+}
+AMAZON_ACTOR = "codingfrontend~amazon-reviews-scraper"
+AMAZON_BUILD = "1.1.9"
+APIFY_ID = re.compile(r"[A-Za-z0-9]{5,80}")
+RUNNING = {"READY", "RUNNING", "TIMING-OUT", "ABORTING"}
+MAX_RESPONSE_BYTES = 8_000_000
+MICRO_USD = 1_000_000
+
+
+class AcquisitionError(Exception):
+    def __init__(self, status, detail):
+        super().__init__(detail)
+        self.status = status
+        self.detail = detail
+
+
+def env_int(name, default, low, high):
+    value = int(os.environ.get(name, str(default)))
+    if not low <= value <= high:
+        raise ValueError(f"Set {name} between {low} and {high}.")
+    return value
+
+
+def env_usd(name, default):
+    value = Decimal(os.environ.get(name, default))
+    if not value.is_finite() or not 0 < value <= 1000 or value * MICRO_USD != int(value * MICRO_USD):
+        raise ValueError(f"Set {name} to a positive USD amount, at most 1000, with up to six decimal places.")
+    return int(value * MICRO_USD)
+
+
+@dataclass(frozen=True)
+class ApifySettings:
+    token: str = field(repr=False)
+    authorized_sites: frozenset[str]
+    review_limit: int
+    run_budget: int
+    daily_budget: int
+    run_timeout: int
+    cache_seconds: int
+    amazon_task: str | None
+    flipkart_task: str | None
+
+    @classmethod
+    def from_env(cls):
+        try:
+            authorized = frozenset(
+                part.strip().lower() for part in os.environ.get("APIFY_AUTHORIZED_MARKETPLACES", "").split(",")
+                if part.strip()
+            )
+            if not authorized <= {"amazon-in", "flipkart"}:
+                raise ValueError("Use amazon-in and/or flipkart in APIFY_AUTHORIZED_MARKETPLACES.")
+            tasks = [os.environ.get(key, "").strip() or None for key in (
+                "APIFY_AMAZON_TASK_ID", "APIFY_FLIPKART_TASK_ID",
+            )]
+            if any(task and not APIFY_ID.fullmatch(task) for task in tasks):
+                raise ValueError("Configure licensed Apify tasks by their task ID.")
+            return cls(
+                token=os.environ.get("APIFY_API_TOKEN", "").strip(),
+                authorized_sites=authorized,
+                review_limit=env_int("APIFY_REVIEW_LIMIT", 100, 1, MAX_REVIEWS),
+                run_budget=env_usd("APIFY_MAX_RUN_USD", "0.50"),
+                daily_budget=env_usd("APIFY_DAILY_BUDGET_USD", "2.00"),
+                run_timeout=env_int("APIFY_RUN_TIMEOUT_SECONDS", 160, 15, 300),
+                cache_seconds=env_int("APIFY_CACHE_TTL_SECONDS", 0, 0, 86400),
+                amazon_task=tasks[0],
+                flipkart_task=tasks[1],
+            )
+        except (ValueError, InvalidOperation) as error:
+            raise AcquisitionError(503, "Live retrieval has invalid Apify configuration. Check the backend settings.") from error
+
+
+@dataclass(frozen=True)
+class ProviderPlan:
+    reference: str
+    endpoint: str
+    build: str | None
+    limit: int
+    actor_input: dict
+
+
+def choose_provider(settings, product):
+    if product.site not in {"amazon.in", "flipkart.com"}:
+        raise AcquisitionError(422, "Live retrieval supports Amazon India and Flipkart. Use a product link from either marketplace.")
+    if not settings.token:
+        raise AcquisitionError(503, "Live retrieval requires APIFY_API_TOKEN in the backend environment.")
+    site = "amazon-in" if product.site == "amazon.in" else "flipkart"
+    if site not in settings.authorized_sites:
+        raise AcquisitionError(503, f"Live retrieval for {product.marketplace} requires an authorized review source in the deployment settings.")
+    task = settings.amazon_task if site == "amazon-in" else settings.flipkart_task
+    if task:
+        return ProviderPlan(
+            reference=f"Apify licensed {product.marketplace} task {task}", endpoint=f"actor-tasks/{task}/runs",
+            build=None, limit=settings.review_limit,
+            actor_input={"productUrl": product.url, "productId": product.product_id, "marketplace": site,
+                         "maxReviews": settings.review_limit},
+        )
+    if site == "flipkart":
+        raise AcquisitionError(
+            503, "Flipkart live retrieval requires a licensed review feed via APIFY_FLIPKART_TASK_ID. "
+            "The public Actor uses a review-list route restricted by Flipkart.",
+        )
+    limit = min(settings.review_limit, 50)
+    return ProviderPlan(
+        reference=AMAZON_ACTOR.replace("~", "/"), endpoint=f"actors/{AMAZON_ACTOR}/runs",
+        build=AMAZON_BUILD, limit=limit,
+        actor_input={"productUrls": [product.url], "maxReviewsPerProduct": limit, "maxPages": 10,
+                     "requestTimeoutMs": 20000, "requestDelayMs": 1000,
+                     "proxyConfiguration": {"useApifyProxy": False}},
+    )
+
+
+def provider_id(value):
+    if not isinstance(value, str) or not APIFY_ID.fullmatch(value):
+        raise AcquisitionError(502, "Apify returned incomplete run information.")
+    return value
+
+
+class ApifyClient:
+    def __init__(self, token, *, transport=None):
+        self.http = httpx.Client(
+            base_url=API_ROOT, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            timeout=12, follow_redirects=False, trust_env=False, transport=transport,
+        )
+
+    def close(self):
+        self.http.close()
+
+    def request(self, method, path, **options):
+        try:
+            with self.http.stream(method, path, **options) as response:
+                code = response.status_code
+                if code in (401, 403):
+                    raise AcquisitionError(502, "Apify refused access. Check token permissions and the Actor or task availability.")
+                if code == 429:
+                    raise AcquisitionError(429, "Apify is rate limiting requests. Try again later.")
+                if code == 402:
+                    raise AcquisitionError(503, "Apify declined the run because of account or billing limits.")
+                if code == 404:
+                    raise AcquisitionError(502, "The configured Apify Actor, task or output is unavailable.")
+                if not response.is_success:
+                    raise AcquisitionError(502, "Apify could not complete the review request.")
+                data = bytearray()
+                for chunk in response.iter_bytes():
+                    if len(data) + len(chunk) > MAX_RESPONSE_BYTES:
+                        raise AcquisitionError(502, "Apify returned more data than the configured response limit.")
+                    data.extend(chunk)
+                return json.loads(data)
+        except httpx.TimeoutException as error:
+            raise AcquisitionError(504, "Apify timed out. A submitted run may remain visible in Apify Console.") from error
+        except (httpx.HTTPError, ValueError) as error:
+            raise AcquisitionError(502, "The Apify response could not be read.") from error
+
+    def get_run(self, payload):
+        run = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(run, dict):
+            raise AcquisitionError(502, "Apify returned an invalid run response.")
+        return run
+
+    def collect(self, plan, settings, update):
+        options = {
+            "timeout": settings.run_timeout,
+            "maxTotalChargeUsd": format(Decimal(settings.run_budget) / MICRO_USD, "f"),
+            "restartOnError": "false",
+        }
+        if plan.build:
+            options["build"] = plan.build
+            options["forcePermissionLevel"] = "LIMITED_PERMISSIONS"
+        update("starting")
+        # A timeout can happen after Apify accepts a POST. Never repeat the start request automatically.
+        run = self.get_run(self.request("POST", plan.endpoint, params=options, json=plan.actor_input))
+        run_id = provider_id(run.get("id"))
+        deadline = time.monotonic() + settings.run_timeout + 15
+        try:
+            while run.get("status") in RUNNING:
+                update("running", providerStatus=run["status"])
+                if time.monotonic() >= deadline:
+                    raise AcquisitionError(504, "The provider exceeded the allowed retrieval time.")
+                time.sleep(2)
+                run = self.get_run(self.request("GET", f"actor-runs/{run_id}"))
+        except AcquisitionError:
+            # A known unfinished run can be cancelled without starting any additional work.
+            try:
+                self.request("POST", f"actor-runs/{run_id}/abort")
+            except AcquisitionError:
+                LOGGER.warning("Could not confirm Apify run abort.")
+            raise
+        if run.get("status") in {"TIMED-OUT", "TIMING-OUT"}:
+            raise AcquisitionError(504, "The Apify Actor exceeded the retrieval time limit.")
+        if run.get("status") != "SUCCEEDED":
+            raise AcquisitionError(502, "The Apify Actor ended without a successful review result.")
+        update("retrieving", providerStatus="SUCCEEDED")
+        store = provider_id(run.get("defaultKeyValueStoreId"))
+        summary = self.request("GET", f"key-value-stores/{store}/records/OUTPUT_SUMMARY")
+        if not isinstance(summary, dict):
+            raise AcquisitionError(502, "The Apify Actor did not supply a review summary.")
+        if summary.get("isPartial") is True or summary.get("status") == "PARTIAL":
+            raise AcquisitionError(502, "The provider reported incomplete collection. Check the run summary in Apify before retrying.")
+        count = nonnegative_int(summary.get("itemsStored"))
+        if count == 0 and summary.get("isPartial") is False and summary.get("status") in {"SUCCEEDED", "FAILED"}:
+            raise AcquisitionError(404, "The provider returned no accessible reviews for this product. Apify Console may show an access restriction.")
+        if summary.get("status") != "SUCCEEDED":
+            raise AcquisitionError(502, "The provider could not access the reviews. Check the run summary in Apify.")
+        if not count or summary.get("isPartial") is not False:
+            raise AcquisitionError(502, "The Apify summary did not include a valid review count and completion status.")
+        dataset = provider_id(run.get("defaultDatasetId"))
+        rows = self.request("GET", f"datasets/{dataset}/items", params={"clean": "true", "limit": plan.limit})
+        if not isinstance(rows, list):
+            raise AcquisitionError(502, "The Apify review dataset returned an unexpected format.")
+        if len(rows) != min(count, plan.limit):
+            raise AcquisitionError(502, "Apify's dataset rows do not match its reported count.")
+        cost = run.get("usageTotalUsd")
+        build = optional_text(run.get("buildNumber"), 40) or plan.build
+        return rows[:plan.limit], {
+            "runId": run_id, "providerCostUsd": number(cost, 0, 1000),
+            "actorBuild": build, "providerStatus": "SUCCEEDED", "retrievedAt": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+def nonnegative_int(value):
+    return value if type(value) is int and 0 <= value <= 2_147_483_647 else None
+
+
+def number(value, low, high):
+    if type(value) in (int, float) and low <= value <= high and isfinite(value):
+        return float(value)
+    return None
+
+
+def optional_text(value, max_length):
+    return value.strip()[:max_length] if isinstance(value, str) and value.strip() else None
+
+
+def review_date(value):
+    value = optional_text(value, 120)
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        pass
+    label = re.sub(r"^Reviewed in [^\n]+ on ", "", value, flags=re.I)
+    for style in ("%d %B %Y", "%d %b %Y", "%B %d, %Y", "%d %B, %Y"):
+        try:
+            return datetime.strptime(label, style).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def stable_reviewer(row, product):
+    if product.site != "amazon.in":
+        return None
+    url = optional_text(row.get("reviewerProfileUrl"), 2048)
+    if not url:
+        return None
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or parsed.hostname not in {"amazon.in", "www.amazon.in"}:
+            return None
+    except ValueError:
+        return None
+    match = re.fullmatch(r"/(?:gp/)?profile/(amzn1\.account\.[A-Za-z0-9_-]+)(?:/.*)?", parsed.path)
+    return "profile-" + hashlib.sha256(match[1].encode()).hexdigest()[:24] if match else None
+
+
+def matches_product(row, product):
+    provider_product = row.get("productAsin") if product.site == "amazon.in" else row.get("productId")
+    # The licensed task contract uses productId for either marketplace.
+    provider_product = provider_product or row.get("productId")
+    if not isinstance(provider_product, str):
+        return False
+    observed = provider_product.upper()
+    if product.site == "amazon.in":
+        return observed == product.product_id
+    if observed == product.product_id:
+        return True
+    # An item-level row only proves the request's selected variant if the URL also contains that PID.
+    url = row.get("productUrl")
+    if not isinstance(url, str):
+        return False
+    try:
+        source = normalize_marketplace_url(url)
+    except ValueError:
+        return False
+    return (source.site == product.site and source.item_id == product.item_id
+            and source.product_id == product.product_id and
+            (observed == product.item_id or product.item_id == product.product_id))
+
+
+def listing_image(value):
+    if not isinstance(value, str) or len(value) > 2048 or re.search(r"[\x00-\x20\x7f\\]", value):
+        return None
+    try:
+        url = urlsplit(value)
+        if (url.scheme == "https" and url.hostname in IMAGE_HOSTS and url.netloc == url.hostname
+                and url.path.startswith("/")):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def normalize_reviews(rows, product, limit):
+    records, ids, duplicates = [], set(), set()
+    size = 0
+    title = None
+    metadata = {}
+    for row in rows[:limit]:
+        if not isinstance(row, dict) or not matches_product(row, product):
+            continue
+        if row.get("recordType", "review") != "review" or row.get("ratingOutOf", 5) != 5:
+            continue
+        text = row.get("reviewText")
+        stars = number(row.get("rating"), 1, 5)
+        if not isinstance(text, str) or not text.strip() or len(text.strip()) > 8000:
+            continue
+        if stars is None or not stars.is_integer():
+            continue
+        text = text.strip()
+        if size + len(text) > MAX_BATCH_TEXT:
+            continue
+        date = review_date(row.get("reviewDate"))
+        reviewer = stable_reviewer(row, product)
+        identity = optional_text(row.get("reviewId") or row.get("recordId"), 160)
+        normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+        # De-duplicate the same text/rating/date only if there is also a stable reviewer.
+        signature = (normalized, int(stars), date, reviewer)
+        if not identity:
+            # Without an ID, use the available visible fields to reject repeated dataset rows.
+            signature += (optional_text(row.get("reviewerName"), 160),)
+        key = identity or json.dumps(signature, ensure_ascii=False)
+        if key in ids or ((reviewer or not identity) and signature in duplicates):
+            continue
+        badge = row.get("verifiedPurchase")
+        if product.site == "flipkart.com" and row.get("certifiedBuyer") is True:
+            badge = True
+        try:
+            records.append(Review(
+                review_id="apify-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32],
+                review_text=text, rating=int(stars), review_date=date, reviewer_id=reviewer,
+                helpful_votes=nonnegative_int(row.get("helpfulVotes")), product_id=product.product_id,
+                verified_purchase=badge if type(badge) is bool else None,
+            ))
+        except ValidationError:
+            continue
+        size += len(text)
+        ids.add(key)
+        duplicates.add(signature)
+        title = title or optional_text(row.get("productTitle"), 200)
+        values = {
+            "listingRating": number(row.get("productRating", row.get("overallRating")), 0, 5),
+            "listingReviewCount": nonnegative_int(row.get("totalReviews")),
+            "listingPrice": optional_text(row.get("productPrice"), 100),
+            "listingImageUrl": listing_image(row.get("productImageUrl")) or listing_image(row.get("productImage")),
+        }
+        for name, value in values.items():
+            if value is not None:
+                metadata.setdefault(name, value)
+    if not records:
+        detail = ("The provider returned rows, but none had usable review text and ratings for this product."
+                  if rows else "The provider returned no accessible reviews for this product.")
+        raise AcquisitionError(502 if rows else 404, detail)
+    return records, title, metadata
