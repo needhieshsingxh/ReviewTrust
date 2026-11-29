@@ -136,6 +136,8 @@ cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduce
 | `APIFY_API_TOKEN` | Unset | Server-only Apify API token with access to the selected Actor or task and its outputs |
 | `APIFY_LOCAL_PILOT` | `false` | Native loopback diagnostic with at most five Amazon India reviews and a US$0.10 per-run and daily ceiling. Compose disables this mode |
 | `APIFY_LOCAL_PILOT_SOURCE_BASIS` | Unset | Private reference to the applicable permission for reviewing, storing and reporting data from the pinned Amazon India Actor. Leave blank while unverified |
+| `APIFY_LOCAL_PILOT_COMPLETED_RUN_ID` | Unset | Optional completed run to read instead of starting an Actor, used only in the native Amazon India pilot |
+| `APIFY_LOCAL_PILOT_COMPLETED_ASIN` | Unset | Binds the optional completed run to one Amazon India product. Other ASINs follow the normal bounded pilot |
 | `APIFY_AUTHORIZED_MARKETPLACES` | Unset | Comma-separated subset of `amazon-in,flipkart` whose feed may be used for screening, storage, and report export |
 | `APIFY_AMAZON_TASK_ID` | Unset | Optional licensed Amazon India task, in place of the pinned public Actor |
 | `APIFY_FLIPKART_TASK_ID` | Unset | Licensed Flipkart feed task required for automatic Flipkart analysis |
@@ -173,7 +175,11 @@ Both scrapers sample reviews visible on the product page. The dashboard separate
 
 The pilot pins `w3crawler/amazon-reviews-scraper` build `0.1.16`, submits one Amazon India URL and one review page without a proxy, and disables cache reuse. It uses Apify's documented total run cap of at most US$0.09 and reserves the remaining US$0.01 of the existing ceiling for capped API reads. It checks the Actor's current pricing and minimum before reserving the budget, and fetches output only after Apify reports a successful run and its cost within the cap. The settings support the Actor's current pricing.
 
-Before launching the Actor, record the source permission in `APIFY_LOCAL_PILOT_SOURCE_BASIS`. Use a private reference to the applicable terms or agreement. ReviewTrust keeps that reference on the backend. The Amazon India permission is still outstanding. Flipkart's terms restrict automation on the review lists used by the public Actor. Use an authorized licensed task for Flipkart. [Pilot evidence](docs/IMPLEMENTATION_STATUS.md#local-apify-pilot) · [Apify Run Actor API](https://docs.apify.com/api/v2/actors-runs-post) · [Apify pricing](https://apify.com/pricing) · [Flipkart Terms of Use](https://www.flipkart.com/pages/terms)
+Before reading review bodies or launching the Actor, check that the source-use basis covers the collection or reuse, local analysis, private storage and reporting you intend. Record a private reference in `APIFY_LOCAL_PILOT_SOURCE_BASIS`. Applicable published terms, a source license or an agreement can establish that basis. The setting records the local operator's acknowledgement. Marketplace authorization must come from the applicable basis. Leave it blank while unverified. Flipkart uses its separate authorized task or EnrichedNow route. EnrichedNow requires no Apify task ID. [Pilot evidence](docs/IMPLEMENTATION_STATUS.md#local-apify-pilot) · [Apify Run Actor API](https://docs.apify.com/api/v2/actors-runs-post) · [Apify pricing](https://apify.com/pricing) · [Flipkart Terms of Use](https://www.flipkart.com/pages/terms)
+
+**Read an eligible completed run.** Set `APIFY_LOCAL_PILOT_COMPLETED_RUN_ID` and `APIFY_LOCAL_PILOT_COMPLETED_ASIN` in the ignored root `.env` and restart FastAPI. Paste the product URL and select Automatic live retrieval. The matching ASIN reads the selected run after verifying the approved Actor build, succeeded status, exact product and dataset. It reads up to five projected rows with a US$0.01 allowance from the existing daily limit. Reopening a saved analysis or reusing the matching completed run within the same account uses the stored review sample. New ASINs follow the bounded fresh path. Set only the run ID if you want the whole pilot to stay read-only. The dashboard and reports show the original collection time and the later read time. New pilot runs request provider-side reviewer identity redaction. Both paths exclude reviewer identity fields at ingestion. Amazon.in listings may include reviews from other countries.
+
+Concurrent submissions for the same account and canonical marketplace product share one job and one spending reservation. If a paid request times out after provider contact or Apify returns an ambiguous start response, later submissions return the existing job until it expires. Check the provider console before re-running. Increasing the spending settings does not release an uncertain job.
 
 **Authorized deployments.**
 
@@ -261,6 +267,7 @@ Google sign-in uses a one-time browser-bound state, PKCE, and a nonce, verifies 
 ```sh
 npm run test:engine
 npm run test:consistency
+npm run typecheck
 node --import tsx scripts/verifyTestCases.mjs
 python -m unittest discover -s backend/tests -v
 REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27017 python -m unittest discover -s backend/tests -v
@@ -268,4 +275,6 @@ npm run build
 node scripts/testLiveServer.mjs
 ```
 
-The real database tests create disposable `reviewtrust_test_*` databases. Train both bundles to run all cases. The original model-specific API regressions use the Ott bundle. Set `REVIEWTRUST_TEST_OTT_MODEL` if the Ott artifact is stored elsewhere. The route smoke test expects both servers on their default ports. [Implementation status and verification results](docs/IMPLEMENTATION_STATUS.md) · [Amazon metrics JSON](docs/AMAZON_EVALUATION_RESULTS.json) · [Ott metrics JSON](docs/EVALUATION_RESULTS.json)
+For the full pytest run, install pytest in the local verification environment and run `REVIEWTRUST_TEST_MONGO_URI=mongodb://127.0.0.1:27017 REVIEWTRUST_TEST_INDIC=1 python -m pytest backend/tests`. Run `scripts/auditReleaseBrowser.mjs` through Node for desktop, tablet and mobile Chrome route checks.
+
+The real database tests create disposable databases. Install both released model bundles using the trusted-asset procedure in the deployment guide. The original model-specific API regressions use the Ott bundle. Set `REVIEWTRUST_TEST_OTT_MODEL` if it is stored elsewhere. The route smoke test expects both servers on their default ports. [Deployment and model assets](docs/DEPLOYMENT.md) · [Implementation status and verification results](docs/IMPLEMENTATION_STATUS.md) · [Amazon metrics JSON](docs/AMAZON_EVALUATION_RESULTS.json) · [Ott metrics JSON](docs/EVALUATION_RESULTS.json)

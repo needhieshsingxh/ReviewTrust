@@ -20,8 +20,9 @@ async function inspect(page, path, label, device, locator) {
 }
 
 try {
-  for (const [device, viewport] of [["desktop", { width: 1440, height: 900 }], ["mobile", { width: 375, height: 812 }]]) {
-    const context = await browser.newContext({ viewport, isMobile: device === "mobile", hasTouch: device === "mobile" });
+  for (const [device, viewport] of [["desktop", { width: 1440, height: 900 }],
+    ["tablet", { width: 768, height: 1024 }], ["mobile", { width: 375, height: 812 }]]) {
+    const context = await browser.newContext({ viewport, isMobile: device === "mobile", hasTouch: device !== "desktop" });
     const page = await context.newPage();
     page.on("pageerror", (error) => issues.push(`${device} ${new URL(page.url()).pathname} ${error.message}`));
     const main = page.getByRole("main");
@@ -32,6 +33,16 @@ try {
       ["/login", "login", "Sign in to ReviewTrust"], ["/register", "register", "Create your account"],
     ]) {
       await inspect(page, path, label, device, heading(title));
+      if (label === "home") {
+        const skip = page.getByRole("link", { name: "Skip to content" });
+        await skip.focus();
+        await skip.press("Enter");
+        await page.waitForURL((url) => url.hash === "#main-content");
+        const theme = page.getByRole("button", { name: "Toggle Dark/Light Mode" });
+        const initial = await theme.getAttribute("title");
+        await theme.press("Space");
+        await page.waitForFunction((value) => document.querySelector('button[aria-label="Toggle Dark/Light Mode"]')?.title !== value, initial);
+      }
       if (label === "evaluation") {
         await page.locator("main select").first().selectOption("ott");
         await main.getByRole("heading", { name: /Corpus.*Ott/i }).waitFor();

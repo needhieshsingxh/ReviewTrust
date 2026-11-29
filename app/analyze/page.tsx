@@ -21,6 +21,10 @@ import {
   LoaderCircle,
 } from "lucide-react";
 
+const MARKETPLACE_LABELS: Readonly<Record<string, string>> = {
+  "amazon.in": "Amazon India", "amazon.com": "Amazon.com", "flipkart.com": "Flipkart",
+};
+
 function AnalyzeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -59,11 +63,9 @@ function AnalyzeContent() {
   }, [activeTab]);
   useEffect(() => setAllowExternalTranslation(false), [activeTab, csvFile, manualReviews]);
 
-  let defaultSource = archiveAvailable ? "archive" : "live";
-  if (archiveAvailable && URL.canParse(productUrl)) {
-    const hostname = new URL(productUrl).hostname;
-    if (hostname !== "amazon.com" && hostname !== "www.amazon.com") defaultSource = "live";
-  }
+  const hostname = URL.canParse(productUrl) ? new URL(productUrl).hostname.replace(/^www\./, "") : "";
+  const marketplaceLabel = Object.hasOwn(MARKETPLACE_LABELS, hostname) ? MARKETPLACE_LABELS[hostname] : undefined;
+  const defaultSource = archiveAvailable && (!hostname || hostname === "amazon.com") ? "archive" : "live";
   const urlSource = urlSourceChoice ?? defaultSource;
 
   useEffect(() => {
@@ -526,30 +528,35 @@ function AnalyzeContent() {
           else launch({ kind: "url", url: productUrl, file: urlSource === "csv" ? urlFile : undefined });
         }}>
           <div>
-            <h2 className="text-sm font-semibold">Analyze a product URL</h2>
-            <p className="text-xs text-muted-foreground mt-1">
+            <h2 className="text-base font-semibold">Analyze a product URL</h2>
+            <p className="text-sm text-muted-foreground mt-1" id="product-source-description">
               {urlSource === "archive"
                 ? "Match an Amazon.com product to dated reviews in the historical research archive."
-                : "Use an Amazon India or Flipkart product URL with the live provider, an authorized CSV or a configured snapshot."}
+                : urlSource === "live"
+                ? "Retrieve reviews through the configured provider for Amazon India or Flipkart."
+                : urlSource === "csv" ? "Attach a permitted review export for this product."
+                : "Look up a permitted snapshot installed by the operator."}
             </p>
           </div>
           <label className="block text-xs font-medium text-muted-foreground">
             Product URL
-            <input ref={productUrlInput} required type="url" value={productUrl} onChange={(event) => setProductUrl(event.target.value)}
+            <input ref={productUrlInput} required type="url" value={productUrl} aria-describedby="product-source-description"
+              onChange={(event) => setProductUrl(event.target.value)}
               placeholder={urlSource === "archive" ? "https://www.amazon.com/dp/B01LSUQSB0" : "https://www.amazon.in/dp/B08N5WRWNW"} maxLength={2048}
               className="mt-1 w-full px-3 py-2 rounded-md border border-border bg-background text-foreground" />
           </label>
-          <label className="block text-xs font-medium text-muted-foreground">
-            Review source
-            <select value={urlSource} disabled={working}
+          {marketplaceLabel && <p role="status" className="text-sm text-muted-foreground">Detected marketplace · {marketplaceLabel}</p>}
+          <div>
+            <label htmlFor="product-review-source" className="block text-xs font-medium text-muted-foreground">Review source</label>
+            <select id="product-review-source" value={urlSource} disabled={working}
               onChange={(event) => { setUrlSource(event.target.value); setFormError(null); }}
-              className="mt-1 block rounded-md border border-border bg-background px-3 py-2 text-foreground">
+              className="mt-1 block min-h-11 max-w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
               {archiveAvailable && <option value="archive">Historical Amazon.com research archive</option>}
               <option value="live">Automatic live retrieval</option>
               <option value="csv">Authorized CSV</option>
               <option value="snapshot">Configured snapshot</option>
             </select>
-          </label>
+          </div>
           {urlSource === "csv" && (
             <label className="block text-xs font-medium text-muted-foreground">
               Authorized review CSV
@@ -558,7 +565,7 @@ function AnalyzeContent() {
             </label>
           )}
           <div className="flex justify-end">
-            <button type="submit" disabled={working} className="px-5 py-2.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover disabled:opacity-50">
+            <button type="submit" disabled={working} className="min-h-11 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
               Analyze Product
             </button>
           </div>
