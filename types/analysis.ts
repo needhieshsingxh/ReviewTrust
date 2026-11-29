@@ -163,7 +163,13 @@ export interface ReviewAcquisition {
   retrievedCount: number;
   cacheHit: boolean;
   requestCostUsd: number | null;
+  providerReviewRows?: number;
+  providerStatus?: string;
+  providerUnits?: number;
+  partial?: boolean;
+  sampleScope?: string;
   listingRating?: number;
+  listingRatingCount?: number;
   listingReviewCount?: number;
   listingPrice?: string;
   listingImageUrl?: string;

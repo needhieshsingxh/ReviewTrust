@@ -9,7 +9,7 @@ export type ComparisonEntry = Pick<AnalysisResult,
   id: string;
   reviewArchive?: ReviewArchive;
   reviewAcquisition?: Pick<ReviewAcquisition, "sourceName" | "productUrl" | "retrievedAt" |
-    "listingReviewCount" | "listingImageUrl">;
+    "listingReviewCount" | "listingImageUrl" | "sampleScope" | "partial">;
   classificationCounts?: Pick<AnalysisResult["classificationCounts"], "suspicious">;
   sentimentCounts?: AnalysisResult["sentimentCounts"];
   suspiciousPatternCounts?: AnalysisResult["suspiciousPatternCounts"];

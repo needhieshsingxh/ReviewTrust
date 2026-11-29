@@ -1,0 +1,235 @@
+"""EnrichedNow contract tests with simulated responses, real MongoDB and real inference."""
+
+import json
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from fastapi.testclient import TestClient
+from pymongo import MongoClient
+
+from backend.apify_reviews import AcquisitionError
+from backend.enrichednow_reviews import EnrichedClient, EnrichedSettings, choose_enriched, normalize_records
+from backend.intake import normalize_marketplace_url
+from backend.main import app
+from backend.tests.auth_support import ORIGIN, register
+
+AMAZON = "https://www.amazon.in/dp/B08N5WRWNW"
+FLIPKART = "https://www.flipkart.com/fixture-table/p/itm12345678?pid=KIT123456789"
+TOKEN = "enriched-test-token"
+STAMP = "2025-01-12T09:10:24Z"
+ID = "run_0123456789abcdef01234567"
+MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
+SETTINGS = {
+    "ENRICHEDNOW_API_KEY": TOKEN, "ENRICHEDNOW_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart",
+    "REVIEWTRUST_LIVE_PROVIDER": "auto", "ENRICHEDNOW_DAILY_UNITS": "6",
+    "ENRICHEDNOW_REVIEW_LIMIT": "5", "ENRICHEDNOW_RUN_TIMEOUT_SECONDS": "75",
+    "APIFY_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart", "APIFY_API_TOKEN": "separate-apify-test-token",
+}
+BODY = "The stand stays in place on my desk."
+
+
+def amazon_rows():
+    row = {"asin": "B08N5WRWNW", "marketplace": "amazon.in", "url": AMAZON, "review_id": "Fixture-id",
+           "text": BODY, "rating": 4.0, "written": "Reviewed in India on 10 January 2025",
+           "verified_purchase": False, "helpful_count": 3, "title": "Steady", "language": "en",
+           "fetched_at": STAMP}
+    return [row, row, {**row, "marketplace": "amazon.com"},
+            {**row, "review_id": "Second-fixture", "text": "The center screw loosened after a week.",
+             "rating": 2, "written": "unknown", "verified_purchase": None, "helpful_count": None}]
+
+
+def flipkart_rows():
+    return [{"item_id": "itm12345678", "product_id": "KIT123456789", "url": FLIPKART,
+             "name": "Fixture table", "images": ["https://rukminim2.flixcart.com/image/fixture.jpg"],
+             "rating": 4.6, "rating_count": 81, "review_count": 27, "fetched_at": STAMP,
+             "reviews": [{"title": "Steady", "text": BODY, "rating": 4, "written_on": "2025-01-10"},
+                         {"text": "No individual rating", "written_on": "2025-01-08"}]}]
+
+
+class Transport:
+    def __init__(self, *, status="partial", price_change=False, start_code=200, timeout_once=False, queued=False):
+        self.status = status
+        self.price_change = price_change
+        self.start_code = start_code
+        self.timeout_once = timeout_once
+        self.queued = queued
+        self.recorder = []
+        self.active = None
+
+    def __call__(self, request):
+        self.recorder.append(request)
+        path = request.url.path
+        if path.startswith("/v1/scrapers/"):
+            scraper = path.split("/")[3]
+            units = 5 if scraper == "amazon.reviews" else 1
+            if request.method == "GET":
+                return httpx.Response(200, json={"id": scraper, "version": 1, "availability": "public",
+                                                "data_class": "public", "billing_unit": "request",
+                                                "units_per_request": units + self.price_change})
+            if self.timeout_once and request.url.params["wait"] == "60":
+                raise httpx.ReadTimeout("fixture timeout", request=request)
+            if self.start_code != 200:
+                return httpx.Response(self.start_code, headers={"Location": "https://untrusted.invalid/"})
+            rows = amazon_rows() if units == 5 else flipkart_rows()
+            self.active = (scraper, units, rows)
+            return self.run("queued" if self.queued else self.status)
+        if path == f"/v1/runs/{ID}":
+            return self.run(self.status)
+        if path == f"/v1/runs/{ID}/records":
+            return httpx.Response(200, json={"records": self.active[2], "next_cursor": None})
+        raise AssertionError(path)
+
+    def run(self, status):
+        scraper, units, rows = self.active
+        return httpx.Response(202 if status == "queued" else 200, json={
+            "id": ID, "scraper_id": scraper, "scraper_version": 1, "status": status, "record_count": len(rows),
+            "finished_at": STAMP if status != "queued" else None,
+            "units": units if status in {"partial", "ok"} else 0,
+        })
+
+
+class ContractTests(unittest.TestCase):
+    def collect(self, transport, url=AMAZON):
+        with patch.dict(os.environ, SETTINGS):
+            settings = EnrichedSettings.from_env()
+        product = normalize_marketplace_url(url)
+        plan = choose_enriched(settings, product)
+        client = EnrichedClient(TOKEN, transport=httpx.MockTransport(transport))
+        self.addCleanup(client.close)
+        with patch("backend.enrichednow_reviews.time.sleep"):
+            rows, run = client.collect(plan, settings, lambda *args, **kwargs: None, "fixture-job-reference")
+        return normalize_records(rows, product, plan.limit, run["providerFinishedAt"]), run
+
+    def test_amazon_normalization_bounded_poll_and_idempotency(self):
+        transport = Transport(timeout_once=True, queued=True)
+        (reviews, name, result, sources), run = self.collect(transport)
+        requests = transport.recorder
+        self.assertTrue(all(req.url.host == "api.enrichednow.com" for req in requests))
+        self.assertTrue(all(req.headers["Authorization"] == f"Bearer {TOKEN}" for req in requests))
+        self.assertEqual([req.method for req in requests], ["GET", "POST", "POST", "GET", "GET"])
+        self.assertEqual(requests[1].headers["Idempotency-Key"], requests[2].headers["Idempotency-Key"])
+        self.assertEqual(requests[1].content, requests[2].content)
+        self.assertEqual(json.loads(requests[1].content), {"input": {
+            "asin": "B08N5WRWNW", "marketplace": "in", "max_results": 5,
+        }})
+        self.assertEqual(requests[-1].url.params["limit"], "100")
+        self.assertEqual(run["providerUnits"], 5)
+        self.assertTrue(run["partial"])
+        self.assertIsNone(name)
+        self.assertEqual(len(reviews), 2)
+        self.assertIs(reviews[0].verified_purchase, False)
+        self.assertEqual(reviews[0].helpful_votes, 3)
+        self.assertIsNone(reviews[0].reviewer_id)
+        self.assertEqual(reviews[0].review_date.isoformat(), "2025-01-10")
+        self.assertIsNone(reviews[1].review_date)
+        self.assertEqual(sources[reviews[0].review_id]["language"], "en")
+        self.assertEqual(result["retrievedAtSource"], "page")
+
+    def test_flipkart_listing_and_review_fields_are_separate(self):
+        (reviews, title, listing, _), run = self.collect(Transport(status="ok"), FLIPKART)
+        self.assertEqual(title, "Fixture table")
+        self.assertEqual(listing["listingRating"], 4.6)
+        self.assertEqual(listing["listingReviewCount"], 27)
+        self.assertEqual(listing["listingRatingCount"], 81)
+        self.assertEqual(listing["listingProductId"], "KIT123456789")
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0].rating, 4)
+        self.assertIsNone(reviews[0].verified_purchase)
+        self.assertEqual(run["providerUnits"], 1)
+        wrong = normalize_marketplace_url(FLIPKART.replace("KIT123456789", "OTHERKIT123"))
+        with self.assertRaisesRegex(AcquisitionError, "matching"):
+            normalize_records(flipkart_rows(), wrong, 5, STAMP)
+
+    def test_provider_failures_stop_without_records_or_redirects(self):
+        for transport, status, requests in (
+            (Transport(price_change=True), 503, 1), (Transport(start_code=402), 503, 2),
+            (Transport(start_code=429), 429, 2), (Transport(start_code=307), 502, 2),
+            (Transport(status="unsupported"), 422, 2), (Transport(status="failed"), 502, 2),
+            (Transport(status="cancelled"), 502, 2),
+        ):
+            with self.subTest(status=status), self.assertRaises(AcquisitionError) as error:
+                try:
+                    self.collect(transport)
+                finally:
+                    self.assertEqual(len(transport.recorder), requests)
+            self.assertEqual(error.exception.status, status)
+
+
+@unittest.skipUnless(MONGO_URI, "Set REVIEWTRUST_TEST_MONGO_URI for real MongoDB integration")
+class LiveEndpointTests(unittest.TestCase):
+    def setUp(self):
+        name = "reviewtrust_enriched_test_" + uuid4().hex
+        mongo = MongoClient(MONGO_URI, serverSelectionTimeoutMS=2000)
+        self.addCleanup(mongo.close)
+        self.addCleanup(mongo.drop_database, name)
+        self.db = mongo[name]
+        self.enterContext(patch.dict(os.environ, {
+            **SETTINGS, "REVIEWTRUST_MONGO_URI": MONGO_URI, "REVIEWTRUST_MONGO_DB": name,
+            "REVIEWTRUST_PUBLIC_ORIGIN": ORIGIN, "REVIEWTRUST_MODEL": "",
+        }))
+        self.client = self.enterContext(TestClient(app))
+        _, self.owner = register(self.client, "EnrichedOwner")
+        _, self.other = register(self.client, "EnrichedOther")
+
+    def start(self, url):
+        return self.client.post("/api/analyze/url/live", data={"url": url}, headers=self.owner)
+
+    def test_authorization_precedes_provider_contact_or_charge(self):
+        with patch.dict(os.environ, {"ENRICHEDNOW_AUTHORIZED_MARKETPLACES": "", "APIFY_AUTHORIZED_MARKETPLACES": ""}), \
+                patch("backend.acquisition_jobs.EnrichedClient") as provider:
+            for url in (AMAZON, FLIPKART):
+                response = self.start(url)
+                self.assertEqual(response.status_code, 503)
+                self.assertIn("ENRICHEDNOW_AUTHORIZED_MARKETPLACES", response.json()["detail"])
+            provider.assert_not_called()
+        self.assertEqual(self.db.marketplace_jobs.count_documents({}), 0)
+        self.assertEqual(self.db.marketplace_budget.count_documents({}), 0)
+
+    def test_two_simulated_runs_with_private_reports_and_real_screening(self):
+        transport = Transport()
+        with patch("backend.acquisition_jobs.EnrichedClient", side_effect=lambda token: EnrichedClient(
+            token, transport=httpx.MockTransport(transport),
+        )), patch("backend.acquisition_jobs.ApifyClient") as apify:
+            ids = []
+            for url, count, units in ((AMAZON, 2, 5), (FLIPKART, 1, 1)):
+                response = self.start(url)
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual(response.json()["provider"], "EnrichedNow")
+                job = response.json()["id"]
+                ids.append(job)
+                endpoint = f"/api/marketplace/jobs/{job}"
+                status = self.client.get(endpoint, headers=self.owner).json()
+                self.assertEqual(status["stage"], "complete", status)
+                self.assertEqual(status["providerUnits"], units)
+                self.assertEqual(status["providerRunId"], ID)
+                self.assertEqual(self.client.get(endpoint, headers=self.other).status_code, 404)
+                analysis = f"/api/analyses/{job}"
+                result = self.client.get(analysis, headers=self.owner).json()
+                self.assertEqual(result["totalReviews"], count)
+                self.assertEqual(result["screening"]["threshold"], 49)
+                self.assertTrue(result["reviewAcquisition"]["partial"])
+                self.assertTrue(result["analyzedReviews"][0]["sourceReview"])
+                csv = self.client.get(analysis + "/report/csv", headers=self.owner)
+                self.assertIn("sample_scope", csv.text)
+                self.assertNotIn(BODY, csv.text)
+                self.assertNotIn(TOKEN, csv.text)
+                self.assertTrue(self.client.get(analysis + "/report/pdf", headers=self.owner).content.startswith(b"%PDF"))
+                self.assertEqual(self.client.get(analysis, headers=self.other).status_code, 404)
+                self.assertEqual(self.client.post(analysis + "/ai-summary", json={"consent": True},
+                                                  headers=self.owner).status_code, 409)
+            self.assertEqual(self.start(FLIPKART).status_code, 429)
+            options = self.client.get("/api/analyses/comparison/options", headers=self.owner).json()
+            self.assertEqual({item["id"] for item in options["entries"]}, set(ids))
+            self.assertTrue(all(item["reviewAcquisition"]["sampleScope"] for item in options["entries"]))
+            for fmt, expected in (("csv", b"Marketplace sample scope"), ("pdf", b"%PDF")):
+                report = self.client.get("/api/analyses/comparison/report", params={
+                    "left": ids[0], "right": ids[1], "format_name": fmt,
+                }, headers=self.owner)
+                self.assertEqual(report.status_code, 200)
+                self.assertIn(expected, report.content)
+                self.assertNotIn(BODY.encode(), report.content)
+            self.assertEqual(len([req for req in transport.recorder if req.method == "POST"]), 2)
+            apify.assert_not_called()

@@ -18,7 +18,7 @@ FIELDS = (
     "reviewArchive.reviewDateFrom", "reviewArchive.reviewDateThrough", "reviewArchive.archivedReviewCount",
     "reviewArchive.datasetChecksum", "reviewArchive.release", "reviewAcquisition.sourceName",
     "reviewAcquisition.productUrl", "reviewAcquisition.retrievedAt", "reviewAcquisition.listingReviewCount",
-    "reviewAcquisition.listingImageUrl",
+    "reviewAcquisition.listingImageUrl", "reviewAcquisition.sampleScope", "reviewAcquisition.partial",
 )
 PROJECTION = {"_id": 0, **dict.fromkeys(FIELDS, 1)}
 
@@ -146,6 +146,8 @@ def comparison_report(left, right, format_name, ai_summary=None):
             ("Reported collection period", archive.get("collectionPeriod")),
             ("Review dates in sample", " to ".join(dates) if all(dates) else None),
             ("Retrieved at (UTC)", acquisition.get("retrievedAt")),
+            ("Marketplace sample scope", acquisition.get("sampleScope")),
+            ("Partial retrieval", "Yes" if acquisition.get("partial") else None),
             ("Usable reviews in archive", archive.get("archivedReviewCount")),
             ("Marketplace listing review count", acquisition.get("listingReviewCount")),
             ("Analysis date (UTC)", item.get("analysisDate")),

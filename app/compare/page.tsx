@@ -143,6 +143,8 @@ function ResultCard({ item, label }: { item: ComparisonEntry; label: string }) {
           <DataLine label="Screening rule" value={item.screening ? `${item.screening.method === "ml-only" ? "ML only" : item.screening.method}, cutoff ${item.screening.threshold}/100` : null} />
           <DataLine label="Analysis date" value={dateText(item.analysisDate)} />
           <DataLine label="Source type" value={sourceKind(item)} />
+          {acquisition?.sampleScope && <DataLine label="Sample scope" value={acquisition.sampleScope} />}
+          {acquisition?.partial && <DataLine label="Retrieval coverage" value="Partial retrieval" />}
           <DataLine label="Review data source" value={archive?.sourceName || acquisition?.sourceName || item.provenance || item.inputSource} />
           <DataLine label="Reported collection period" value={archive?.collectionPeriod} />
           {archive && <>

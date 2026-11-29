@@ -69,11 +69,42 @@ def ai_summary_paragraphs(summary, styles):
     ]]
 
 
+def enriched_sample_rows(retrieval):
+    return [
+        ("Marketplace product URL", retrieval["productUrl"]),
+        ("Review provider", f'{retrieval["provider"]} · {retrieval["sourceName"]}'),
+        ("Provider run ID", retrieval["providerRunId"]),
+        ("Provider run status", retrieval["providerStatus"]),
+        ("Units consumed", retrieval["providerUnits"]),
+        ("Retrieved at (UTC)", retrieval["retrievedAt"]),
+        ("Review rows supplied", retrieval["providerReviewRows"]),
+        ("Usable reviews collected", retrieval["retrievedCount"]),
+        ("Marketplace listing review count", retrieval.get("listingReviewCount")),
+        ("Partial retrieval", "Yes" if retrieval["partial"] else "No"),
+        ("Sample scope", retrieval["sampleScope"]),
+    ]
+
+
 def csv_report(result):
     screening = result.get("screening")
     retrieval = result.get("reviewAcquisition", {})
     output = StringIO(newline="")
     writer = csv.writer(output)
+    if retrieval.get("provider") == "EnrichedNow":
+        rows = [
+            ("Product name", result["productName"]), ("Marketplace", result["marketplace"]),
+            *enriched_sample_rows(retrieval),
+            ("Analysis date (UTC)", result["analysisDate"]), ("Screening model", result["modelName"]),
+            ("Screening cutoff", screening["threshold"]), ("Analyzed reviews", result["totalReviews"]),
+            ("Flagged for review", result["classificationCounts"]["suspicious"]),
+            ("Experimental Product Trust Score", result["trustScore"]),
+            ("Original sample rating", result["originalRating"]),
+            ("Experimental adjusted rating", result["adjustedRating"]),
+            *language_rows(result.get("languageCoverage")),
+        ]
+        writer.writerow(key.lower().replace(" ", "_") for key, _ in rows)
+        writer.writerow(safe_cell(value) for _, value in rows)
+        return output.getvalue().encode("utf-8-sig")
     if archive := result.get("reviewArchive"):
         language = language_rows(result.get("languageCoverage"))
         writer.writerow((
@@ -182,13 +213,16 @@ def pdf_report(result):
     cutoff = f"{screening['threshold']}/100 ({screening['source']})" if screening else "70/100"
     rows.append(("Screening rule", f"ML only, cutoff {cutoff}" if screening else f"Historical 65/35 hybrid, cutoff {cutoff}"))
     if retrieval := result.get("reviewAcquisition"):
-        rows.extend((
-            ("Marketplace product URL", retrieval["productUrl"]),
-            ("Review provider", retrieval["sourceName"]),
-            ("Retrieved at (UTC)", retrieval["retrievedAt"]),
-            ("Usable reviews from provider", f"{retrieval['retrievedCount']} of {retrieval['providerRows']}"
-                                             + (" (authorized cache)" if retrieval["cacheHit"] else "")),
-        ))
+        if retrieval.get("provider") == "EnrichedNow":
+            rows.extend(enriched_sample_rows(retrieval))
+        else:
+            rows.extend((
+                ("Marketplace product URL", retrieval["productUrl"]),
+                ("Review provider", retrieval["sourceName"]),
+                ("Retrieved at (UTC)", retrieval["retrievedAt"]),
+                ("Usable reviews from provider", f"{retrieval['retrievedCount']} of {retrieval['providerRows']}"
+                                                 + (" (authorized cache)" if retrieval["cacheHit"] else "")),
+            ))
     if result.get("modelDataset"):
         rows.append(("Training corpus", result["modelDataset"]))
     if result.get("modelPositiveLabel"):
@@ -232,6 +266,9 @@ def pdf_report(result):
     else:
         count_text = f"Likely Genuine {counts['likelyGenuine']} | Uncertain {counts['uncertain']} | Suspicious {counts['suspicious']}"
     contents.append(Paragraph(count_text, styles["BodyText"]))
+    if retrieval and retrieval.get("provider") == "EnrichedNow":
+        document.build(contents)
+        return output.getvalue()
     if ai_summary := result.get("aiSummary"):
         contents.extend(ai_summary_paragraphs(ai_summary, styles))
     for review in result["analyzedReviews"]:

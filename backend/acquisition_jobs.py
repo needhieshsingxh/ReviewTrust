@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 from pymongo.errors import DuplicateKeyError
 
-from .apify_reviews import AcquisitionError, ApifyClient, MICRO_USD, normalize_reviews
+from .apify_reviews import AcquisitionError, ApifyClient, normalize_reviews
+from .enrichednow_reviews import EnrichedClient, normalize_records
 from .multilingual import analyze_multilingual
 from .schemas import Review, prepare_reviews
 
@@ -19,10 +20,14 @@ def stores(collection):
     return db["marketplace_jobs"], db["marketplace_budget"]
 
 
-def reserve_budget(ledger, settings, now=None):
+def reserve_budget(ledger, settings, now=None, *, enriched_units=None):
     """Reserve the full per-run cap before starting any paid work."""
     now = now or datetime.now(timezone.utc)
     day = now.date().isoformat()
+    provider = "Apify" if enriched_units is None else "EnrichedNow"
+    run_budget = settings.run_budget if enriched_units is None else enriched_units
+    if enriched_units is not None:
+        day = f"enrichednow:{day}"
     try:
         ledger.update_one(
             {"_id": day}, {"$setOnInsert": {"reserved": 0, "expiresAt": now + timedelta(days=7)}},
@@ -32,11 +37,11 @@ def reserve_budget(ledger, settings, now=None):
         # Another worker created this date's counter first.
         pass
     result = ledger.update_one(
-        {"_id": day, "reserved": {"$lte": settings.daily_budget - settings.run_budget}},
-        {"$inc": {"reserved": settings.run_budget}},
+        {"_id": day, "reserved": {"$lte": settings.daily_budget - run_budget}},
+        {"$inc": {"reserved": run_budget}},
     )
     if not result.modified_count:
-        raise AcquisitionError(429, "The deployment's daily Apify spending allowance is reserved. Try again after the UTC date changes.")
+        raise AcquisitionError(429, f"The deployment's daily {provider} spending allowance is reserved. Try again after the UTC date changes.")
 
 
 def cache_key(product, plan):
@@ -64,7 +69,7 @@ def cached_reviews(collection, owner, product, plan, settings):
     return reviews, previous["productName"], provenance
 
 
-def run_marketplace_job(state, job_id, owner, product, plan, settings, cached):
+def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *, provider_name="Apify"):
     collection = state.collection
     jobs, _ = stores(collection)
 
@@ -72,10 +77,22 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached):
         jobs.update_one({"_id": job_id, "owner": owner}, {"$set": {"stage": stage, **data}})
 
     provider = None
+    source_reviews = {}
     try:
         if cached is not None:
             records, title, provenance = cached
             update("cached", retrievedCount=len(records))
+        elif provider_name == "EnrichedNow":
+            provider = EnrichedClient(settings.token)
+            rows, run = provider.collect(plan, settings, update, job_id)
+            records, title, listing, source_reviews = normalize_records(
+                rows, product, plan.limit, run["providerFinishedAt"],
+            )
+            provenance = {
+                **run, **listing, "provider": provider_name, "sourceName": plan.reference,
+                "productUrl": product.url, "reviewLimit": plan.limit, "providerRows": len(rows),
+                "retrievedCount": len(records), "cacheHit": False, "requestCostUsd": None,
+            }
         else:
             provider = ApifyClient(settings.token)
             rows, run = provider.collect(plan, settings, update)
@@ -91,11 +108,14 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached):
         result = analyze_multilingual(
             prepare_reviews(records), state.bundle, screening=state.screening,
             progress=update,
-            source="Marketplace URL (Apify)", marketplace=product.marketplace,
+            source=f"Marketplace URL ({provider_name})", marketplace=product.marketplace,
             product_name=title or f"{product.marketplace} product {product.product_id}",
             product_id=product.product_id,
-            provenance=f"Apify · {plan.reference}",
+            provenance=f"{provider_name} · {plan.reference}",
         )
+        if source_reviews:
+            for review in [*result["analyzedReviews"], *result.get("unassessedReviews", [])]:
+                review["sourceReview"] = source_reviews[review["review_id"]]
         result.update(id=job_id, reviewAcquisition=provenance)
         update("saving")
         collection.insert_one({"_id": job_id, "owner": owner, **result})
@@ -111,9 +131,9 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached):
             provider.close()
 
 
-def job_document(job_id, owner, product, plan, timeout):
+def job_document(job_id, owner, product, plan, timeout, provider_name="Apify"):
     return {
-        "_id": job_id, "owner": owner, "stage": "queued",
+        "_id": job_id, "owner": owner, "stage": "queued", "provider": provider_name,
         "marketplace": product.marketplace, "productId": product.product_id, "reviewLimit": plan.limit,
         "deadline": time.time() + timeout + 90,
         "expiresAt": datetime.now(timezone.utc) + timedelta(days=1),

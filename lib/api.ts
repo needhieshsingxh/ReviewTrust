@@ -176,6 +176,7 @@ export interface RetrievalProgress {
   productId: string;
   reviewLimit: number;
   retrievedCount?: number;
+  provider?: string;
   providerStatus?: string;
   analysisId?: string;
   detail?: string;
@@ -187,9 +188,9 @@ export type AnalysisProgress = RetrievalProgress | ProcessingProgress;
 export function retrievalMessage(progress: AnalysisProgress) {
   switch (progress.stage) {
     case "queued": return `Request queued for ${progress.marketplace}. Up to ${progress.reviewLimit} reviews.`;
-    case "starting": return "Submitting the retrieval request to Apify.";
-    case "running": return `Apify run status ${progress.providerStatus ?? "pending"}.`;
-    case "retrieving": return "Apify finished. Reading the provider’s review dataset.";
+    case "starting": return `Preparing the retrieval request with ${progress.provider ?? "the review provider"}.`;
+    case "running": return `${progress.provider ?? "Provider"} run status ${progress.providerStatus ?? "pending"}.`;
+    case "retrieving": return "Reading the provider’s review sample.";
     case "cached": return `Loaded ${progress.retrievedCount} reviews from a recent authorized retrieval.`;
     case "screening": return `Screening ${progress.retrievedCount} usable reviews and saving the result.`;
     case "validating": return "Checking the review input.";
@@ -216,7 +217,7 @@ async function submitLiveUrl(url: string, onProgress?: (progress: RetrievalProgr
     if (job.stage === "complete" && job.analysisId) return getAnalysis(job.analysisId);
     if (job.stage === "failed") throw new Error(retrievalMessage(job));
     if (Date.now() > deadline) {
-      throw new Error("The browser stopped waiting for this retrieval. Check analysis history or Apify Console before retrying.");
+      throw new Error("The browser stopped waiting for this retrieval. Check analysis history and the provider’s runs before retrying.");
     }
     await new Promise((resolve) => window.setTimeout(resolve, 1500));
     const response = await request(`marketplace/jobs/${encodeURIComponent(job.id)}`);

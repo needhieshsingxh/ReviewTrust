@@ -27,6 +27,7 @@ from . import amazon_archive
 from .apify_reviews import AcquisitionError, ApifySettings, choose_provider
 from .auth import Owner, Settings, initialize_indexes, rate_limit, router as auth_router
 from .comparison import PROJECTION as COMPARISON_PROJECTION, comparison_report
+from .enrichednow_reviews import SCRAPERS, EnrichedSettings, choose_enriched, configured_sites
 from .google_login import router as google_router
 from .intake import load_snapshot, marketplace_product, normalize_marketplace_url, read_csv
 from .multilingual import analyze_multilingual, clear_translation_cache, external_configured
@@ -414,24 +415,36 @@ def start_live_analysis(
 
     state = request.app.state
     try:
-        settings = ApifySettings.from_env()
-        plan = choose_provider(settings, product)
+        if product.site not in SCRAPERS:
+            raise AcquisitionError(422, "Live retrieval supports Amazon India and Flipkart. Use a product link from either marketplace.")
+        selected = os.environ.get("REVIEWTRUST_LIVE_PROVIDER", "auto").strip().lower()
+        if selected not in {"auto", "apify", "enrichednow"}:
+            raise AcquisitionError(503, "Set REVIEWTRUST_LIVE_PROVIDER to auto, apify or enrichednow.")
+        site = SCRAPERS[product.site][0]
+        enriched = selected == "enrichednow" or (selected == "auto" and site in configured_sites())
+        if not enriched and selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip():
+            apify = ApifySettings.from_env()
+            enriched = site not in apify.authorized_sites or not apify.token
+        provider_name = "EnrichedNow" if enriched else "Apify"
+        settings = EnrichedSettings.from_env() if enriched else ApifySettings.from_env()
+        plan = choose_enriched(settings, product) if enriched else choose_provider(settings, product)
         model = require_model(request)
         if (model["evaluation"].get("study") != "amazon"
                 or model["evaluation"].get("selectedModel") != "Logistic Regression"
                 or state.screening != {"method": "ml-only", "threshold": 49, "source": "Amazon validation"}):
             raise AcquisitionError(503, "Live retrieval requires the released Amazon Logistic Regression artifact at cutoff 49.")
-        previous = cached_reviews(state.collection, owner, product, plan, settings)
+        previous = None if enriched else cached_reviews(state.collection, owner, product, plan, settings)
         jobs, ledger = stores(state.collection)
         if previous is None:
-            reserve_budget(ledger, settings)
+            reserve_budget(ledger, settings, enriched_units=plan.run_units if enriched else None)
     except AcquisitionError as error:
         raise HTTPException(error.status, error.detail) from error
 
     job_id = uuid4().hex
-    jobs.insert_one(job_document(job_id, owner, product, plan, settings.run_timeout))
-    background.add_task(run_marketplace_job, state, job_id, owner, product, plan, settings, previous)
-    return {"id": job_id, "stage": "queued", "marketplace": product.marketplace,
+    jobs.insert_one(job_document(job_id, owner, product, plan, settings.run_timeout, provider_name))
+    background.add_task(run_marketplace_job, state, job_id, owner, product, plan, settings, previous,
+                        provider_name=provider_name)
+    return {"id": job_id, "stage": "queued", "marketplace": product.marketplace, "provider": provider_name,
             "productId": product.product_id, "reviewLimit": plan.limit}
 
 
@@ -444,7 +457,8 @@ def live_status(request: Request, owner: Owner, job_id: str):
     job = jobs.find_one({"_id": job_id, "owner": owner})
     if job is None:
         raise HTTPException(404, "This retrieval job was not found.")
-    public = ("stage", "marketplace", "productId", "reviewLimit", "providerStatus",
+    public = ("stage", "marketplace", "productId", "reviewLimit", "provider", "providerStatus",
+              "providerRunId", "providerUnits", "providerReason",
               "retrievedCount", "analysisId", "detail", "errorStatus")
     result = {"id": job_id, **{key: job[key] for key in public if key in job}}
     if job["stage"] == "complete" and not collection.find_one({"_id": job_id, "owner": owner}, {"_id": 1}):
@@ -458,7 +472,7 @@ def live_status(request: Request, owner: Owner, job_id: str):
             result.update(stage="complete", analysisId=job_id, retrievedCount=saved["totalReviews"])
         elif time.time() >= job["deadline"]:
             result.update(stage="failed", errorStatus=504,
-                          detail="The retrieval exceeded its time limit. Check Apify Console before retrying.")
+                          detail="The retrieval exceeded its time limit. Check the provider's runs before retrying.")
     return result
 
 
