@@ -127,6 +127,23 @@ Before scoring candidates, the rule maximized validation F1 across integer cutof
 
 The learned rule flagged seven additional positive proxies and three additional comparisons at its optimum. Its paired AP gain interval ranged from **−0.10 to +4.20 percentage points** and includes zero. Every other fusion also failed the joint comparison. This release uses **ML only at 49** with heuristic evidence shown alongside it. The precision floor excludes cutoff 45, where recall reached 80.61% and precision dropped to 52.48%. Cutoff 55 gave 55.72% precision and 42.59% recall. Compared with the reference cutoff 50, cutoff 49 caught 14 additional positives and flagged nine additional comparisons. [Validation results and precision–recall trade-off](SCREENING_EVALUATION_RESULTS.json)
 
+### Supplemental behavior-only and ROC-AUC audit
+
+Recomputed score rankings on the same 555 frozen validation reviews using the pinned ZIP, Amazon artifact, validation membership and existing fusion coefficients. The behavior-only rule uses 40 points for unusual reviewer activity and 20 for temporal burst, with cutoff 20 to flag either signal. The broader heuristics baseline also uses text cues. This diagnostic audit leaves the prior study results and release cutoff intact.
+
+| Validation method | Cutoff | Precision | Recall | F1 | ROC-AUC | Confusion matrix `[[TN, FP], [FN, TP]]` |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Text-only Logistic Regression | 49 | 54.62% | 71.86% | 62.07% | 61.66% | `[[135, 157], [74, 189]]` |
+| Behavior-only rules | 20 | 69.44% | 9.51% | 16.72% | 52.87% | `[[281, 11], [238, 25]]` |
+| Heuristics only, including text | 20 | 64.52% | 15.21% | 24.62% | 53.83% | `[[270, 22], [223, 40]]` |
+| Historical 65/35 | 70 | 100.00% | 0.38% | 0.76% | 62.88% | `[[292, 0], [262, 1]]` |
+| Weighted 65/35, ML floor | 49 | 54.76% | 72.24% | 62.30% | 62.12% | `[[135, 157], [73, 190]]` |
+| Learned nonnegative residual | 49 | 55.06% | 74.52% | 63.33% | 63.11% | `[[132, 160], [67, 196]]` |
+
+The behavior-only rule uses the retrospective product-batch context. The recruitment-based proxy and behavioral context may share signals and leave some checks unavailable. An independent evaluation with verified paid recruitment and representative reviewer and timestamp coverage is outstanding. The frozen external check below uses instructed deceptive writing and cannot establish a behavior-only or hybrid improvement. Reproduce the aggregate audit with `python -m backend.audit_screening --dataset backend/datasets/amazon-2026.csv.zip`. [All fixed operating points and rank metrics](SCREENING_METRICS_AUDIT.json)
+
+The project objectives supplied with the engineering brief are covered by the preserved five-classifier benchmark and this text, behavior and fusion comparison. The audit reports precision, recall, F1, ROC-AUC, average precision and confusion matrices against recruitment-linked proxy labels. An independent hybrid efficacy result and live Amazon India or Flipkart acquisition remain outstanding. The submitted synopsis document was unavailable in this workspace, so the checklist uses the requirements supplied in the project instructions.
+
 ### Frozen external check
 
 After the validation decision was recorded, applied the frozen Amazon artifact and cutoff to the authors' public CC BY 4.0 smartphone dataset. Predetermined the same-origin condition using only **Prolific smartphone owners** tasked with truthful or deceptive writing, across both authors' sentiment conditions. Excluded the authors' Amazon-origin rows, whose authenticity is assumed. No eligible row was duplicated or overlapped any normalized text in the Hollenbeck release.
@@ -182,6 +199,8 @@ Both candidates were reachable with the local server token. The Store marked bot
 The Zebu Amazon Actor documents India support, review-body and badge fields, and a rate from US$3 per 1,000 results. Its listing describes collecting reviews from marketplace pages. Rainforest documents India support; Bright Data offers an Amazon review dataset whose freshness and terms for this use still need confirmation. Insights Data's Flipkart Actor is listed from US$2.45 per 1,000 results and its documentation explicitly uses the restricted review-list path. Scrapingdog documents a Flipkart product response with review excerpts; its published documentation provides no permission for ReviewTrust's storage and export use. The Flipkart Affiliate API has no documented review-body feed. None of these alternatives supplied a licensed, credentialed feed in this verification. Apify's Store and API authentication establish platform access. The operator must separately verify the marketplace and provider terms. [Zebu Actor](https://apify.com/delicious_zebu/amazon-reviews-scraper-with-advanced-filters) · [Insights Data Actor](https://apify.com/insights_data/flipkart-reviews-scraper) · [Scrapingdog](https://www.scrapingdog.com/documentation/flipkart-product-api/) · [Flipkart Affiliate API](https://affiliate.flipkart.com/api-docs/affiliate_index.html) · [Apify shared responsibility](https://docs.apify.com/security/shared-responsibility)
 
 The capped provider sample is availability-dependent. It may favor prominently displayed reviews, and the listing's review count is separate from the count screened. Reviews missing dates or purchase badges retain unknown metadata. Missing heuristic observations leave the 49/100 Amazon ML screening rule intact. A successful pilot would validate transport and data availability for the pilot products. Claims about field accuracy would still require independent labels. [Configuration and licensed task contract](../README.md#input-formats-and-marketplace-access)
+
+The 29 November 2026 native pilot verified the newer Amazon India Actor's bounded input and current pay-per-event pricing. Apify bills platform usage in addition to the Actor's events. ReviewTrust stopped before launching a paid run because it could not establish a US$0.10 total ceiling. The Amazon India retail terms page returned HTTP 403 during this check and an applicable grant covering collection and downstream project use remains unverified. Flipkart's retail terms restrict automated extraction and the reviewed public Actor describes automated review-list collection. [Diagnostic evidence](IMPLEMENTATION_STATUS.md#local-apify-pilot) · [Apify acceptable use](https://docs.apify.com/legal/acceptable-use-policy) · [Flipkart Terms of Use](https://www.flipkart.com/pages/terms)
 
 #### Alternative live review providers
 

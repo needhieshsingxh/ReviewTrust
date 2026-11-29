@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from pymongo.errors import DuplicateKeyError
 
-from .apify_reviews import AcquisitionError, ApifyClient, normalize_reviews
+from .apify_reviews import AcquisitionError, ApifyClient, MAX_RESPONSE_BYTES, PILOT_RESPONSE_BYTES, normalize_reviews
 from .enrichednow_reviews import EnrichedClient, normalize_records
 from .multilingual import analyze_multilingual
 from .schemas import Review, prepare_reviews
@@ -71,7 +71,7 @@ def cached_reviews(collection, owner, product, plan, settings):
 
 def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *, provider_name="Apify"):
     collection = state.collection
-    jobs, _ = stores(collection)
+    jobs, ledger = stores(collection)
 
     def update(stage, **data):
         jobs.update_one({"_id": job_id, "owner": owner}, {"$set": {"stage": stage, **data}})
@@ -94,16 +94,24 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *
                 "retrievedCount": len(records), "cacheHit": False, "requestCostUsd": None,
             }
         else:
-            provider = ApifyClient(settings.token)
+            response_limit = PILOT_RESPONSE_BYTES if settings.local_pilot else MAX_RESPONSE_BYTES
+            provider = ApifyClient(settings.token, response_limit=response_limit)
+            if settings.local_pilot:
+                provider.preflight_pilot(settings)
+                reserve_budget(ledger, settings)
             rows, run = provider.collect(plan, settings, update)
             records, title, listing = normalize_reviews(rows, product, plan.limit)
             provenance = {
                 **run, **listing,
                 "provider": "Apify", "sourceName": plan.reference,
                 "productUrl": product.url, "reviewLimit": plan.limit, "providerRows": len(rows),
-                "retrievedCount": len(records), "cacheKey": cache_key(product, plan),
-                "cacheHit": False, "requestCostUsd": run["providerCostUsd"],
+                "retrievedCount": len(records),
+                "cacheHit": False, "requestCostUsd": None if settings.local_pilot else run["providerCostUsd"],
             }
+            if settings.local_pilot:
+                provenance["sampleScope"] = "Local Apify pilot limited to one review page and five reviews."
+            else:
+                provenance["cacheKey"] = cache_key(product, plan)
         update("screening", retrievedCount=len(records))
         result = analyze_multilingual(
             prepare_reviews(records), state.bundle, screening=state.screening,

@@ -3,8 +3,11 @@ import io
 import json
 import os
 import resource
+import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import BoundedSemaphore, Event
 from time import monotonic
 from unittest.mock import patch
 
@@ -25,6 +28,37 @@ def review(row, english=False):
 
 
 class LanguageRoutingTests(unittest.TestCase):
+    def test_local_translation_timeout_retains_the_slot_until_work_exits(self):
+        entered, release = Event(), Event()
+        slot = BoundedSemaphore()
+
+        def slow_load(_path):
+            entered.set()
+            release.wait(3)
+            raise ValueError("Simulated slow initialization")
+
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as caller:
+            path = Path(directory)
+            (path / "model.bin").touch()
+            with patch.multiple(multilingual, LOCAL_TIMEOUT=0.2, _local_slot=slot), patch(
+                "backend.multilingual.model_path", return_value=path,
+            ), patch("backend.multilingual.load_model", side_effect=slow_load), patch(
+                "backend.multilingual.read_cache", return_value=None,
+            ):
+                pending = caller.submit(multilingual.translate_reviews, [review(FIXTURES[5])],
+                                        owner=None, source="Historical Amazon archive")
+                try:
+                    self.assertTrue(entered.wait(1))
+                    assessed, unassessed, coverage = pending.result(2)
+                    self.assertEqual(assessed, [])
+                    self.assertEqual(coverage["unassessed"], 1)
+                    self.assertNotIn("mlScore", unassessed[0])
+                    self.assertFalse(slot.acquire(blocking=False))
+                finally:
+                    release.set()
+                self.assertTrue(slot.acquire(timeout=2))
+                slot.release()
+
     def test_purpose_written_language_labels(self):
         for row in FIXTURES:
             with self.subTest(row["id"]):

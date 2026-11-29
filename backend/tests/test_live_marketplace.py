@@ -12,7 +12,9 @@ from fastapi.testclient import TestClient
 from pymongo import MongoClient
 
 from backend.acquisition_jobs import reserve_budget
-from backend.apify_reviews import AcquisitionError, ApifyClient, ApifySettings, choose_provider, normalize_reviews
+from backend.apify_reviews import (
+    AcquisitionError, ApifyClient, ApifySettings, choose_provider, local_pilot_enabled, normalize_reviews,
+)
 from backend.intake import normalize_marketplace_url
 from backend.main import app
 from backend.tests.auth_support import ORIGIN, register
@@ -26,6 +28,7 @@ SETTINGS = {
     "APIFY_AMAZON_TASK_ID": "", "APIFY_FLIPKART_TASK_ID": "TestFlipkartTask",
     "APIFY_REVIEW_LIMIT": "20", "APIFY_MAX_RUN_USD": ".25", "APIFY_DAILY_BUDGET_USD": ".50",
     "APIFY_RUN_TIMEOUT_SECONDS": "30", "APIFY_CACHE_TTL_SECONDS": "600",
+    "APIFY_LOCAL_PILOT": "false", "APIFY_LOCAL_PILOT_SOURCE_BASIS": "", "REVIEWTRUST_LIVE_PROVIDER": "apify",
 }
 
 
@@ -153,6 +156,46 @@ class ProviderTests(unittest.TestCase):
         self.assertIsNone(records[1].verified_purchase)
         self.assertIsNone(records[1].reviewer_id)
 
+    def test_pilot_plan_does_not_enable_production(self):
+        with patch.dict(os.environ, {"APIFY_LOCAL_PILOT": "true", "APIFY_AUTHORIZED_MARKETPLACES": ""}):
+            self.assertTrue(local_pilot_enabled(ORIGIN, "127.0.0.1"))
+            self.assertTrue(local_pilot_enabled("http://[::1]:3000", "::1"))
+            self.assertFalse(local_pilot_enabled("https://reviewtrust.example", "127.0.0.1"))
+            self.assertFalse(local_pilot_enabled(ORIGIN, "192.0.2.1"))
+            with self.assertRaisesRegex(AcquisitionError, "authorized review source"):
+                choose_provider(ApifySettings.from_env(), self.amazon)
+            pilot = ApifySettings.from_env(local_pilot=True)
+            plan = choose_provider(pilot, self.amazon)
+            self.assertEqual((pilot.run_budget, pilot.daily_budget, pilot.cache_seconds), (100_000, 100_000, 0))
+            self.assertEqual(plan.endpoint, "actors/w3crawler~amazon-reviews-scraper/runs")
+            self.assertEqual(plan.build, "0.1.16")
+            self.assertEqual(plan.actor_input["maxPages"], 1)
+            self.assertEqual(plan.actor_input["productUrls"], [self.amazon.url])
+            self.assertEqual((plan.limit, plan.actor_input["maxReviewsPerProduct"]), (5, 5))
+            self.assertFalse(plan.actor_input["proxyConfiguration"]["useApifyProxy"])
+            with self.assertRaisesRegex(AcquisitionError, "No permitted public Flipkart Actor"):
+                choose_provider(pilot, normalize_marketplace_url(FLIPKART))
+
+    def test_pilot_will_not_fetch_outputs_without_a_confirmed_capped_run_cost(self):
+        settings = ApifySettings.from_env(local_pilot=True)
+        plan = choose_provider(settings, self.amazon)
+        for cost in (None, .091):
+            with self.subTest(cost=cost):
+                def transport(request):
+                    self.assertEqual(request.method, "POST")
+                    self.assertTrue(request.url.path.endswith("/runs"))
+                    self.assertEqual(request.url.params["maxTotalChargeUsd"], "0.09")
+                    return httpx.Response(201, json={"data": {
+                        "id": "TestRun0001", "status": "SUCCEEDED", "usageTotalUsd": cost,
+                    }})
+
+                provider = ApifyClient(TOKEN, transport=httpx.MockTransport(transport))
+                try:
+                    with self.assertRaisesRegex(AcquisitionError, "No output was fetched"):
+                        provider.collect(plan, settings, lambda *args, **kwargs: None)
+                finally:
+                    provider.close()
+
     def test_listing_images_accept_only_marketplace_https_image_hosts(self):
         rows = dataset_rows(self.amazon.product_id)
         rows[0]["productImageUrl"] = "https://m.media-amazon.com@other.example/image.jpg"
@@ -237,8 +280,8 @@ class LiveMarketplaceApiTests(unittest.TestCase):
             return detail.json()
 
         fake = FakeTransport(running=False)
-        with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token: ApifyClient(
-            token, transport=httpx.MockTransport(fake),
+        with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **options: ApifyClient(
+            token, transport=httpx.MockTransport(fake), **options,
         )):
             amazon = completed(AMAZON)
             flipkart = completed(FLIPKART)
@@ -275,14 +318,80 @@ class LiveMarketplaceApiTests(unittest.TestCase):
             self.assertIn("authorized review source", self.post(AMAZON).json()["detail"])
         with patch.dict(os.environ, {"APIFY_FLIPKART_TASK_ID": ""}):
             self.assertIn("licensed review feed", self.post(FLIPKART).json()["detail"])
-        with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token: ApifyClient(
-            token, transport=httpx.MockTransport(FakeTransport(start_code=429)),
+        with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **options: ApifyClient(
+            token, transport=httpx.MockTransport(FakeTransport(start_code=429)), **options,
         )), patch("backend.main.load_snapshot") as snapshot:
             job = self.post(AMAZON).json()["id"]
             self.assertEqual(self.status(job).json()["errorStatus"], 429)
             snapshot.assert_not_called()
         self.assertEqual(self.status(job).json()["stage"], "failed")
         self.assertEqual(self.client.get(f"/api/analyses/{job}", headers=self.owner).status_code, 404)
+
+    def test_loopback_pilot_checks_billing_before_start_and_reuses_private_screening(self):
+        summary = {"status": "SUCCEEDED", "dataStatus": "COMPLETE", "successfulItems": 4,
+                   "directTransport": True, "usedProxy": False, "requestErrorCount": 0, "blockedCount": 0}
+        fake = FakeTransport(running=False, summary=summary)
+        pricing_model = "PRICE_PER_DATASET_ITEM"
+
+        def transport(request):
+            if request.url.path.endswith("/w3crawler~amazon-reviews-scraper"):
+                return httpx.Response(200, json={"data": {"pricingInfos": [{
+                    "pricingModel": pricing_model, "isPPEPlatformUsagePaidByUser": True,
+                }]}})
+            response = fake(request)
+            if request.url.path.endswith("/items"):
+                rows = response.json()
+                for row in rows:
+                    row["productAsin"] = row.pop("productId")
+                    row["productRating"] = "4.2 out of 5"
+                    row["productRatingValue"] = 4.2
+                return httpx.Response(200, json=rows)
+            return response
+
+        loopback = TestClient(app, client=("127.0.0.1", 50000))
+        self.addCleanup(loopback.close)
+        with patch.dict(os.environ, {
+            "APIFY_LOCAL_PILOT": "true", "APIFY_AUTHORIZED_MARKETPLACES": "",
+        }), patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **options: ApifyClient(
+            token, transport=httpx.MockTransport(transport), **options,
+        )):
+            self.assertEqual(self.post(AMAZON).status_code, 503)  # Original client's peer is external.
+            self.assertEqual(loopback.post("/api/analyze/url/live", data={"url": AMAZON}).status_code, 403)
+
+            def run():
+                response = loopback.post("/api/analyze/url/live", headers=self.owner, data={"url": AMAZON})
+                self.assertEqual(response.status_code, 202, response.text)
+                token = response.json()["id"]
+                self.assertEqual(self.status(token, self.other).status_code, 404)
+                return token, self.status(token).json()
+
+            _, denied = run()
+            self.assertEqual((denied["stage"], denied["errorStatus"]), ("failed", 503))
+            self.assertIn("pay-per-event pricing", denied["detail"])
+            self.assertEqual(fake.requests, [])
+            self.assertEqual(self.ledger.count_documents({}), 0)
+
+            pricing_model = "PAY_PER_EVENT"
+            _, missing_basis = run()
+            self.assertIn("APIFY_LOCAL_PILOT_SOURCE_BASIS", missing_basis["detail"])
+            self.assertEqual(fake.requests, [])
+            self.assertEqual(self.ledger.count_documents({}), 0)
+            basis = "Private test authorization reference"
+            with patch.dict(os.environ, {"APIFY_LOCAL_PILOT_SOURCE_BASIS": basis}):
+                token, complete = run()
+                _, capped = run()
+            self.assertEqual((complete["stage"], complete["providerRunId"]), ("complete", "TestRun0001"))
+            self.assertNotIn(basis, json.dumps(complete))
+            self.assertEqual(complete["providerCostUsd"], .0123)
+            self.assertEqual(fake.requests[0].url.params["maxTotalChargeUsd"], "0.09")
+            result = self.client.get(f"/api/analyses/{token}", headers=self.owner).json()
+            self.assertEqual(result["screening"]["threshold"], 49)
+            self.assertEqual(result["reviewAcquisition"]["retrievedCount"], 2)
+            self.assertEqual(result["reviewAcquisition"]["listingRating"], 4.2)
+            self.assertIn("Local Apify pilot", result["reviewAcquisition"]["sampleScope"])
+            self.assertNotIn("cacheKey", result["reviewAcquisition"])
+            self.assertEqual(capped["errorStatus"], 429)
+            self.assertEqual(sum(req.url.path.endswith("/runs") for req in fake.requests), 1)
 
     def test_budget_is_atomic_under_concurrent_requests(self):
         config = ApifySettings.from_env()

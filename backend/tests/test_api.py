@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from pymongo import MongoClient
+from pymongo.errors import ConnectionFailure
 
+from backend.auth import initialize_indexes
 from backend.main import app
 from backend.tests.auth_support import ORIGIN, register
 
@@ -46,7 +48,9 @@ class ApiTests(unittest.TestCase):
             _, owner = register(client, "Owner")
             _, other = register(client, "Other")
             evaluation = client.get("/api/evaluation").json()
-            self.assertEqual(client.get("/api/health").json(), {"modelReady": True, "mongoReady": True})
+            health = client.get("/api/health")
+            self.assertEqual(health.status_code, 200)
+            self.assertEqual(health.json(), {"modelReady": True, "mongoReady": True})
             self.assertEqual(len(evaluation["models"]), 5)
             for model in evaluation["models"]:
                 self.assertEqual(sum(map(sum, model["test"]["confusionMatrix"])), evaluation["splits"]["test"]["reviews"])
@@ -92,6 +96,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(client.get("/api/analyses", headers=owner).json()["entries"][0]["id"], saved["id"])
             self.assertEqual(client.get(path, headers=other).status_code, 404)
             self.assertEqual(client.get(path, headers=owner).json(), saved)
+
             self.assertEqual(client.get(f"{path}/report/pdf", headers=other).status_code, 404)
             pdf = client.get(f"{path}/report/pdf", headers=owner)
             self.assertTrue(pdf.content.startswith(b"%PDF-"))
@@ -103,6 +108,18 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(rows[0]["screening_method"], "ml-only")
             self.assertEqual(rows[0]["indicator_status"], "Experimental")
             self.assertIn("reviewer posting velocity", rows[0]["unavailable_heuristics"])
+
+    def test_readiness_recovers_index_initialization_without_restart(self):
+        with patch("backend.main.initialize_indexes", side_effect=ConnectionFailure("Index setup unavailable")) as initialize:
+            with TestClient(app) as client:
+                health = client.get("/api/health")
+                self.assertEqual(health.status_code, 503)
+                self.assertEqual(health.json(), {"modelReady": True, "mongoReady": False})
+                self.assertEqual(initialize.call_count, 2)
+                initialize.side_effect = initialize_indexes
+                self.assertEqual(client.get("/api/health").json(), {"modelReady": True, "mongoReady": True})
+                self.assertEqual(client.get("/api/health").status_code, 200)
+                self.assertEqual(initialize.call_count, 3)
 
     def test_csv_and_both_marketplace_inputs(self):
         csv_bytes = b'review_text,rating,review_date\n"Folded nicely,\nand fit in my bag",4,2024-05-16\n'

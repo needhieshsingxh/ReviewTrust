@@ -24,7 +24,8 @@ try {
     await page.getByLabel("Email", { exact: true }).fill(email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Create account", exact: true }).click();
-    await page.waitForURL((url) => url.pathname === "/analyze");
+    await page.waitForURL((url) => url.pathname === "/analyze" && url.searchParams.get("url") === product);
+    await page.waitForFunction((expected) => document.querySelector('input[type="url"]')?.value === expected, product);
     assert.equal(await page.getByLabel("Product URL", { exact: true }).inputValue(), product);
     assert.ok((await context.cookies()).some((cookie) => cookie.name === "reviewtrust_session" && cookie.httpOnly));
 

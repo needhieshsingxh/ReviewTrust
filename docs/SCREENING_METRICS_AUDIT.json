@@ -1,0 +1,218 @@
+{
+  "study": "amazon-screening-v2-validation-audit",
+  "datasetDigest": "d8021fa8adb8664324eee2645d14a740e182ec778ef2be423f804a5fa4c5e7a8",
+  "modelDigest": "99faf02cc9307271b2e1a22f9e0c2cd2f072d1318a0751d62e58bb8638423395",
+  "validationMembershipDigest": "15655d74edf05bac1db66921baf017845184d9ecc0a200d9a7f0896117b167dc",
+  "validation": {
+    "reviews": 555,
+    "positive": 263,
+    "context": {
+      "reviews": 16470,
+      "batches": 121
+    },
+    "positiveLabel": "Recruitment-linked proxy",
+    "negativeLabel": "Comparison proxy"
+  },
+  "scope": "Diagnostic comparison on the existing validation split. No model fitting or threshold selection.",
+  "behaviorOnly": "40 points for unusual reviewer activity and 20 for temporal burst. Flag either observation.",
+  "methods": [
+    {
+      "method": "ml-only",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5837837837837838,
+        "precision": 0.546242774566474,
+        "recall": 0.7186311787072244,
+        "f1": 0.6206896551724138,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            74,
+            189
+          ]
+        ],
+        "averagePrecision": 0.5735365833840724,
+        "rocAuc": 0.6166467003489765
+      }
+    },
+    {
+      "method": "heuristic-only",
+      "threshold": 20,
+      "metrics": {
+        "accuracy": 0.5585585585585585,
+        "precision": 0.6451612903225806,
+        "recall": 0.1520912547528517,
+        "f1": 0.24615384615384617,
+        "confusionMatrix": [
+          [
+            270,
+            22
+          ],
+          [
+            223,
+            40
+          ]
+        ],
+        "averagePrecision": 0.5043384133744803,
+        "rocAuc": 0.5382897546747226
+      }
+    },
+    {
+      "method": "weighted-90",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5855855855855856,
+        "precision": 0.547550432276657,
+        "recall": 0.7224334600760456,
+        "f1": 0.6229508196721312,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5748895434731629,
+        "rocAuc": 0.6181571956872755
+      }
+    },
+    {
+      "method": "weighted-75",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5855855855855856,
+        "precision": 0.547550432276657,
+        "recall": 0.7224334600760456,
+        "f1": 0.6229508196721312,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5778563931159433,
+        "rocAuc": 0.620279702067816
+      }
+    },
+    {
+      "method": "weighted-65",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5855855855855856,
+        "precision": 0.547550432276657,
+        "recall": 0.7224334600760456,
+        "f1": 0.6229508196721312,
+        "confusionMatrix": [
+          [
+            135,
+            157
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5787857743060361,
+        "rocAuc": 0.6211651648523361
+      }
+    },
+    {
+      "method": "weighted-50",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.5837837837837838,
+        "precision": 0.5459770114942529,
+        "recall": 0.7224334600760456,
+        "f1": 0.6219312602291326,
+        "confusionMatrix": [
+          [
+            134,
+            158
+          ],
+          [
+            73,
+            190
+          ]
+        ],
+        "averagePrecision": 0.5812446664303984,
+        "rocAuc": 0.621803218917652
+      }
+    },
+    {
+      "method": "learned-boost",
+      "threshold": 49,
+      "metrics": {
+        "accuracy": 0.590990990990991,
+        "precision": 0.550561797752809,
+        "recall": 0.7452471482889734,
+        "f1": 0.6332794830371568,
+        "confusionMatrix": [
+          [
+            132,
+            160
+          ],
+          [
+            67,
+            196
+          ]
+        ],
+        "averagePrecision": 0.5956513883247019,
+        "rocAuc": 0.6311005781551122
+      }
+    },
+    {
+      "method": "legacy-65-35",
+      "threshold": 70,
+      "metrics": {
+        "accuracy": 0.527927927927928,
+        "precision": 1.0,
+        "recall": 0.0038022813688212928,
+        "f1": 0.007575757575757576,
+        "confusionMatrix": [
+          [
+            292,
+            0
+          ],
+          [
+            262,
+            1
+          ]
+        ],
+        "averagePrecision": 0.5871168472994726,
+        "rocAuc": 0.6287957706130527
+      }
+    },
+    {
+      "method": "behavior-only",
+      "threshold": 20,
+      "metrics": {
+        "accuracy": 0.5513513513513514,
+        "precision": 0.6944444444444444,
+        "recall": 0.09505703422053231,
+        "f1": 0.16722408026755853,
+        "confusionMatrix": [
+          [
+            281,
+            11
+          ],
+          [
+            238,
+            25
+          ]
+        ],
+        "averagePrecision": 0.49484065814864286,
+        "rocAuc": 0.52869290067191
+      }
+    }
+  ]
+}

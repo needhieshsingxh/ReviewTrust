@@ -27,6 +27,12 @@ IMAGE_HOSTS = {
 }
 AMAZON_ACTOR = "codingfrontend~amazon-reviews-scraper"
 AMAZON_BUILD = "1.1.9"
+PILOT_AMAZON_ACTOR = "w3crawler~amazon-reviews-scraper"
+PILOT_AMAZON_BUILD = "0.1.16"
+PILOT_REVIEW_LIMIT = 5
+PILOT_BUDGET = 100_000  # $0.10 in microdollars
+PILOT_OUTPUT_ALLOWANCE = 10_000  # Hold $0.01 back for provider API reads.
+PILOT_RESPONSE_BYTES = 256_000
 APIFY_ID = re.compile(r"[A-Za-z0-9]{5,80}")
 RUNNING = {"READY", "RUNNING", "TIMING-OUT", "ABORTING"}
 MAX_RESPONSE_BYTES = 8_000_000
@@ -54,6 +60,12 @@ def env_usd(name, default):
     return int(value * MICRO_USD)
 
 
+def local_pilot_enabled(origin, peer):
+    return (os.environ.get("APIFY_LOCAL_PILOT", "").strip().lower() == "true"
+            and urlsplit(origin).hostname in {"127.0.0.1", "::1", "localhost"}
+            and peer in {"127.0.0.1", "::1"})
+
+
 @dataclass(frozen=True)
 class ApifySettings:
     token: str = field(repr=False)
@@ -65,9 +77,15 @@ class ApifySettings:
     cache_seconds: int
     amazon_task: str | None
     flipkart_task: str | None
+    local_pilot: bool = False
+    pilot_source_basis: str = field(default="", repr=False)
+
+    @property
+    def actor_charge_limit(self):
+        return self.run_budget - PILOT_OUTPUT_ALLOWANCE if self.local_pilot else self.run_budget
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *, local_pilot=False):
         try:
             authorized = frozenset(
                 part.strip().lower() for part in os.environ.get("APIFY_AUTHORIZED_MARKETPLACES", "").split(",")
@@ -80,16 +98,23 @@ class ApifySettings:
             )]
             if any(task and not APIFY_ID.fullmatch(task) for task in tasks):
                 raise ValueError("Configure licensed Apify tasks by their task ID.")
+            limit = env_int("APIFY_REVIEW_LIMIT", 100, 1, MAX_REVIEWS)
+            run_budget = env_usd("APIFY_MAX_RUN_USD", "0.50")
+            daily_budget = env_usd("APIFY_DAILY_BUDGET_USD", "2.00")
+            timeout = env_int("APIFY_RUN_TIMEOUT_SECONDS", 160, 15, 300)
+            cache_seconds = env_int("APIFY_CACHE_TTL_SECONDS", 0, 0, 86400)
             return cls(
                 token=os.environ.get("APIFY_API_TOKEN", "").strip(),
                 authorized_sites=authorized,
-                review_limit=env_int("APIFY_REVIEW_LIMIT", 100, 1, MAX_REVIEWS),
-                run_budget=env_usd("APIFY_MAX_RUN_USD", "0.50"),
-                daily_budget=env_usd("APIFY_DAILY_BUDGET_USD", "2.00"),
-                run_timeout=env_int("APIFY_RUN_TIMEOUT_SECONDS", 160, 15, 300),
-                cache_seconds=env_int("APIFY_CACHE_TTL_SECONDS", 0, 0, 86400),
+                review_limit=min(limit, PILOT_REVIEW_LIMIT) if local_pilot else limit,
+                run_budget=min(run_budget, daily_budget, PILOT_BUDGET) if local_pilot else run_budget,
+                daily_budget=min(daily_budget, PILOT_BUDGET) if local_pilot else daily_budget,
+                run_timeout=min(timeout, 45) if local_pilot else timeout,
+                cache_seconds=0 if local_pilot else cache_seconds,
                 amazon_task=tasks[0],
                 flipkart_task=tasks[1],
+                local_pilot=local_pilot,
+                pilot_source_basis=os.environ.get("APIFY_LOCAL_PILOT_SOURCE_BASIS", "").strip() if local_pilot else "",
             )
         except (ValueError, InvalidOperation) as error:
             raise AcquisitionError(503, "Live retrieval has invalid Apify configuration. Check the backend settings.") from error
@@ -110,6 +135,18 @@ def choose_provider(settings, product):
     if not settings.token:
         raise AcquisitionError(503, "Live retrieval requires APIFY_API_TOKEN in the backend environment.")
     site = "amazon-in" if product.site == "amazon.in" else "flipkart"
+    if settings.local_pilot:
+        if site == "flipkart":
+            raise AcquisitionError(503, "No permitted public Flipkart Actor is configured for the local pilot. "
+                                   "Use the authorized Flipkart task workflow for licensed feeds.")
+        return ProviderPlan(
+            reference=f"{PILOT_AMAZON_ACTOR.replace('~', '/')} (local pilot)",
+            endpoint=f"actors/{PILOT_AMAZON_ACTOR}/runs",
+            build=PILOT_AMAZON_BUILD, limit=settings.review_limit,
+            actor_input={"productUrls": [product.url], "maxReviewsPerProduct": settings.review_limit,
+                         "maxPages": 1, "requestTimeoutMs": 20000, "requestDelayMs": 1000,
+                         "proxyConfiguration": {"useApifyProxy": False}},
+        )
     if site not in settings.authorized_sites:
         raise AcquisitionError(503, f"Live retrieval for {product.marketplace} requires an authorized review source in the deployment settings.")
     task = settings.amazon_task if site == "amazon-in" else settings.flipkart_task
@@ -142,7 +179,8 @@ def provider_id(value):
 
 
 class ApifyClient:
-    def __init__(self, token, *, transport=None):
+    def __init__(self, token, *, transport=None, response_limit=MAX_RESPONSE_BYTES):
+        self.response_limit = response_limit
         self.http = httpx.Client(
             base_url=API_ROOT, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             timeout=12, follow_redirects=False, trust_env=False, transport=transport,
@@ -167,7 +205,7 @@ class ApifyClient:
                     raise AcquisitionError(502, "Apify could not complete the review request.")
                 data = bytearray()
                 for chunk in response.iter_bytes():
-                    if len(data) + len(chunk) > MAX_RESPONSE_BYTES:
+                    if len(data) + len(chunk) > self.response_limit:
                         raise AcquisitionError(502, "Apify returned more data than the configured response limit.")
                     data.extend(chunk)
                 return json.loads(data)
@@ -182,10 +220,29 @@ class ApifyClient:
             raise AcquisitionError(502, "Apify returned an invalid run response.")
         return run
 
+    def check_pilot_billing(self, settings):
+        if settings.actor_charge_limit <= 0:
+            raise AcquisitionError(503, "The pilot budget must leave room for the Actor and its output reads.")
+        actor = self.get_run(self.request("GET", f"actors/{PILOT_AMAZON_ACTOR}"))
+        prices = actor.get("pricingInfos")
+        pricing = prices[-1] if isinstance(prices, list) and prices else None
+        if (actor.get("isDeprecated") is True or actor.get("isUnderMaintenance") is True
+                or not isinstance(pricing, dict) or pricing.get("pricingModel") != "PAY_PER_EVENT"):
+            raise AcquisitionError(503, "The local pilot requires an available Apify Actor with pay-per-event pricing.")
+        minimum = pricing.get("minimalMaxTotalChargeUsd")
+        if minimum is not None and number(minimum, 0, settings.actor_charge_limit / MICRO_USD) is None:
+            raise AcquisitionError(503, "The Actor's minimum allowed run budget exceeds the local pilot cap or is invalid.")
+
+    def preflight_pilot(self, settings):
+        self.check_pilot_billing(settings)
+        if not settings.pilot_source_basis:
+            raise AcquisitionError(503, "Record the applicable permission for this Amazon India review source "
+                                   "in APIFY_LOCAL_PILOT_SOURCE_BASIS before running the pilot.")
+
     def collect(self, plan, settings, update):
         options = {
             "timeout": settings.run_timeout,
-            "maxTotalChargeUsd": format(Decimal(settings.run_budget) / MICRO_USD, "f"),
+            "maxTotalChargeUsd": format(Decimal(settings.actor_charge_limit) / MICRO_USD, "f"),
             "restartOnError": "false",
         }
         if plan.build:
@@ -198,7 +255,7 @@ class ApifyClient:
         deadline = time.monotonic() + settings.run_timeout + 15
         try:
             while run.get("status") in RUNNING:
-                update("running", providerStatus=run["status"])
+                update("running", providerStatus=run["status"], providerRunId=run_id)
                 if time.monotonic() >= deadline:
                     raise AcquisitionError(504, "The provider exceeded the allowed retrieval time.")
                 time.sleep(2)
@@ -210,36 +267,64 @@ class ApifyClient:
             except AcquisitionError:
                 LOGGER.warning("Could not confirm Apify run abort.")
             raise
-        if run.get("status") in {"TIMED-OUT", "TIMING-OUT"}:
+        status = run.get("status")
+        cost = number(run.get("usageTotalUsd"), 0, 1000)
+        progress = {"providerRunId": run_id, "providerCostUsd": cost}
+        if status in {"FAILED", "ABORTED", "TIMED-OUT", "SUCCEEDED"}:
+            update("retrieving", providerStatus=status, **progress)
+        if status in {"TIMED-OUT", "TIMING-OUT"}:
             raise AcquisitionError(504, "The Apify Actor exceeded the retrieval time limit.")
-        if run.get("status") != "SUCCEEDED":
+        if status != "SUCCEEDED":
             raise AcquisitionError(502, "The Apify Actor ended without a successful review result.")
-        update("retrieving", providerStatus="SUCCEEDED")
+        if settings.local_pilot and (cost is None or cost > settings.actor_charge_limit / MICRO_USD):
+            raise AcquisitionError(502, "Apify did not confirm a run cost within the pilot's Actor cap. "
+                                   "No output was fetched.")
         store = provider_id(run.get("defaultKeyValueStoreId"))
         summary = self.request("GET", f"key-value-stores/{store}/records/OUTPUT_SUMMARY")
         if not isinstance(summary, dict):
             raise AcquisitionError(502, "The Apify Actor did not supply a review summary.")
-        if summary.get("isPartial") is True or summary.get("status") == "PARTIAL":
-            raise AcquisitionError(502, "The provider reported incomplete collection. Check the run summary in Apify before retrying.")
-        count = nonnegative_int(summary.get("itemsStored"))
-        if count == 0 and summary.get("isPartial") is False and summary.get("status") in {"SUCCEEDED", "FAILED"}:
-            raise AcquisitionError(404, "The provider returned no accessible reviews for this product. Apify Console may show an access restriction.")
-        if summary.get("status") != "SUCCEEDED":
-            raise AcquisitionError(502, "The provider could not access the reviews. Check the run summary in Apify.")
-        if not count or summary.get("isPartial") is not False:
-            raise AcquisitionError(502, "The Apify summary did not include a valid review count and completion status.")
+        count = pilot_review_count(summary, plan.limit) if settings.local_pilot else production_review_count(summary)
         dataset = provider_id(run.get("defaultDatasetId"))
         rows = self.request("GET", f"datasets/{dataset}/items", params={"clean": "true", "limit": plan.limit})
         if not isinstance(rows, list):
             raise AcquisitionError(502, "The Apify review dataset returned an unexpected format.")
         if len(rows) != min(count, plan.limit):
             raise AcquisitionError(502, "Apify's dataset rows do not match its reported count.")
-        cost = run.get("usageTotalUsd")
         build = optional_text(run.get("buildNumber"), 40) or plan.build
         return rows[:plan.limit], {
-            "runId": run_id, "providerCostUsd": number(cost, 0, 1000),
+            "runId": run_id, "providerCostUsd": cost,
             "actorBuild": build, "providerStatus": "SUCCEEDED", "retrievedAt": datetime.now(timezone.utc).isoformat(),
         }
+
+
+def pilot_review_count(summary, limit):
+    if summary.get("directTransport") is not True or summary.get("usedProxy") is not False:
+        raise AcquisitionError(502, "The Actor did not confirm direct collection without a proxy.")
+    blocked = nonnegative_int(summary.get("blockedCount"))
+    if blocked:
+        raise AcquisitionError(502, "Amazon denied at least one source request. The pilot discarded the result.")
+    if blocked != 0 or nonnegative_int(summary.get("requestErrorCount")) != 0 or summary.get("status") != "SUCCEEDED":
+        raise AcquisitionError(502, "The Actor reported failed or incomplete source requests.")
+    count = nonnegative_int(summary.get("successfulItems"))
+    data_status = summary.get("dataStatus")
+    if count == 0 and data_status == "NO_RESULTS":
+        raise AcquisitionError(404, "The Actor found no accessible reviews in the bounded pilot sample.")
+    if not count or count > limit or data_status != "COMPLETE":
+        raise AcquisitionError(502, "The Actor returned an incomplete or out-of-bounds pilot sample.")
+    return count
+
+
+def production_review_count(summary):
+    if summary.get("isPartial") is True or summary.get("status") == "PARTIAL":
+        raise AcquisitionError(502, "The provider reported incomplete collection. Check the run summary in Apify before retrying.")
+    count = nonnegative_int(summary.get("itemsStored"))
+    if count == 0 and summary.get("isPartial") is False and summary.get("status") in {"SUCCEEDED", "FAILED"}:
+        raise AcquisitionError(404, "The provider returned no accessible reviews for this product. Apify Console may show an access restriction.")
+    if summary.get("status") != "SUCCEEDED":
+        raise AcquisitionError(502, "The provider could not access the reviews. Check the run summary in Apify.")
+    if not count or summary.get("isPartial") is not False:
+        raise AcquisitionError(502, "The Apify summary did not include a valid review count and completion status.")
+    return count
 
 
 def nonnegative_int(value):
@@ -373,8 +458,11 @@ def normalize_reviews(rows, product, limit):
         ids.add(key)
         duplicates.add(signature)
         title = title or optional_text(row.get("productTitle"), 200)
+        listing_rating = number(row.get("productRating", row.get("overallRating")), 0, 5)
+        if listing_rating is None:
+            listing_rating = number(row.get("productRatingValue"), 0, 5)
         values = {
-            "listingRating": number(row.get("productRating", row.get("overallRating")), 0, 5),
+            "listingRating": listing_rating,
             "listingReviewCount": nonnegative_int(row.get("totalReviews")),
             "listingPrice": optional_text(row.get("productPrice"), 100),
             "listingImageUrl": listing_image(row.get("productImageUrl")) or listing_image(row.get("productImage")),

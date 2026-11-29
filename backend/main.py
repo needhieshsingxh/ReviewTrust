@@ -6,7 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from typing import Annotated, Callable, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -17,14 +17,14 @@ from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from pymongo import DESCENDING, MongoClient
+from pymongo import DESCENDING, MongoClient, timeout as mongo_timeout
 from pymongo.errors import PyMongoError
 
 from .acquisition_jobs import cached_reviews, job_document, reserve_budget, run_marketplace_job, stores
 from .ai import metadata as ai_metadata
 from .ai_cache import cached_summary, create_summary, delete_summaries
 from . import amazon_archive
-from .apify_reviews import AcquisitionError, ApifySettings, choose_provider
+from .apify_reviews import AcquisitionError, ApifySettings, choose_provider, local_pilot_enabled
 from .auth import Owner, Settings, initialize_indexes, rate_limit, router as auth_router
 from .comparison import PROJECTION as COMPARISON_PROJECTION, comparison_report
 from .enrichednow_reviews import SCRAPERS, EnrichedSettings, choose_enriched, configured_sites
@@ -102,6 +102,8 @@ def load_bundle(artifact):
 async def lifespan(app):
     app.state.auth = Settings.from_env()
     app.state.auth_ready = False
+    app.state.storage_ready = False
+    app.state.storage_lock = Lock()
     directory = BACKEND / "artifacts"
     paths = {"ott": directory / "model.joblib", "amazon": directory / "amazon-model.joblib"}
     studies = {name: load_bundle(path) for name, path in paths.items()}
@@ -129,22 +131,40 @@ async def lifespan(app):
         serverSelectionTimeoutMS=2000,
     )
     app.state.collection = client[os.environ.get("REVIEWTRUST_MONGO_DB", "reviewtrust")]["analyses"]
-    try:
-        initialize_indexes(app.state.collection.database)
-        app.state.auth_ready = True
-        app.state.collection.create_index([("owner", 1), ("analysisDate", DESCENDING), ("_id", DESCENDING)])
-        jobs, ledger = stores(app.state.collection)
-        jobs.create_index("expiresAt", expireAfterSeconds=0)
-        ledger.create_index("expiresAt", expireAfterSeconds=0)
-        app.state.collection.database.ai_summaries.create_index("expiresAt", expireAfterSeconds=0)
-        app.state.collection.database.ai_summaries.create_index([("owner", 1), ("analysisIds", 1)])
-        app.state.collection.database.analysis_progress.create_index("expiresAt", expireAfterSeconds=0)
-    except PyMongoError:
-        LOGGER.warning("MongoDB was unavailable at startup. Check REVIEWTRUST_MONGO_URI.")
+    if not storage_ready(app.state, 5):
+        LOGGER.warning("Could not initialize MongoDB at startup. Readiness will retry.")
     try:
         yield
     finally:
         client.close()
+
+
+def storage_ready(state, deadline):
+    collection = state.collection
+    db = collection.database
+    try:
+        with mongo_timeout(deadline):
+            if not db.client.admin.command("ping").get("ok"):
+                return False
+            if state.storage_ready:
+                return True
+            if not state.storage_lock.acquire(blocking=False):
+                return False
+            try:
+                if not state.storage_ready:
+                    initialize_indexes(db)
+                    collection.create_index([("owner", 1), ("analysisDate", DESCENDING), ("_id", DESCENDING)])
+                    jobs, ledger = stores(collection)
+                    for temporary in (jobs, ledger, db.ai_summaries, db.analysis_progress):
+                        temporary.create_index("expiresAt", expireAfterSeconds=0)
+                    db.ai_summaries.create_index([("owner", 1), ("analysisIds", 1)])
+                    state.auth_ready = True
+                    state.storage_ready = True
+                return True
+            finally:
+                state.storage_lock.release()
+    except PyMongoError:
+        return False
 
 
 app = FastAPI(title="ReviewTrust", version="1.0", lifespan=lifespan)
@@ -270,8 +290,9 @@ def parse_upload(file):
 
 @app.get("/api/health")
 def health(request: Request):
-    return {"modelReady": request.app.state.bundle is not None,
-            "mongoReady": bool(request.app.state.collection.database.client.admin.command("ping").get("ok"))}
+    state = request.app.state
+    status = {"modelReady": state.bundle is not None, "mongoReady": storage_ready(state, 2)}
+    return JSONResponse(status, status_code=200 if all(status.values()) else 503)
 
 
 @app.get("/api/evaluation")
@@ -421,12 +442,14 @@ def start_live_analysis(
         if selected not in {"auto", "apify", "enrichednow"}:
             raise AcquisitionError(503, "Set REVIEWTRUST_LIVE_PROVIDER to auto, apify or enrichednow.")
         site = SCRAPERS[product.site][0]
-        enriched = selected == "enrichednow" or (selected == "auto" and site in configured_sites())
-        if not enriched and selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip():
+        peer = request.client.host if request.client else None
+        pilot = selected != "enrichednow" and local_pilot_enabled(state.auth.origin, peer)
+        enriched = selected == "enrichednow" or (selected == "auto" and not pilot and site in configured_sites())
+        if not enriched and not pilot and selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip():
             apify = ApifySettings.from_env()
             enriched = site not in apify.authorized_sites or not apify.token
         provider_name = "EnrichedNow" if enriched else "Apify"
-        settings = EnrichedSettings.from_env() if enriched else ApifySettings.from_env()
+        settings = EnrichedSettings.from_env() if enriched else ApifySettings.from_env(local_pilot=pilot)
         plan = choose_enriched(settings, product) if enriched else choose_provider(settings, product)
         model = require_model(request)
         if (model["evaluation"].get("study") != "amazon"
@@ -435,7 +458,7 @@ def start_live_analysis(
             raise AcquisitionError(503, "Live retrieval requires the released Amazon Logistic Regression artifact at cutoff 49.")
         previous = None if enriched else cached_reviews(state.collection, owner, product, plan, settings)
         jobs, ledger = stores(state.collection)
-        if previous is None:
+        if previous is None and not pilot:
             reserve_budget(ledger, settings, enriched_units=plan.run_units if enriched else None)
     except AcquisitionError as error:
         raise HTTPException(error.status, error.detail) from error
@@ -458,7 +481,7 @@ def live_status(request: Request, owner: Owner, job_id: str):
     if job is None:
         raise HTTPException(404, "This retrieval job was not found.")
     public = ("stage", "marketplace", "productId", "reviewLimit", "provider", "providerStatus",
-              "providerRunId", "providerUnits", "providerReason",
+              "providerRunId", "providerCostUsd", "providerUnits", "providerReason",
               "retrievedCount", "analysisId", "detail", "errorStatus")
     result = {"id": job_id, **{key: job[key] for key in public if key in job}}
     if job["stage"] == "complete" and not collection.find_one({"_id": job_id, "owner": owner}, {"_id": 1}):

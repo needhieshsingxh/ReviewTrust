@@ -17,6 +17,7 @@ services:
     env_file:
       - path: ${REVIEWTRUST_BACKEND_ENV_FILE:-.env}
     environment:
+      APIFY_LOCAL_PILOT: "false"
       REVIEWTRUST_MONGO_URI: mongodb://reviewtrust:${REVIEWTRUST_MONGO_APP_PASSWORD:?Set an application MongoDB password}@mongo:27017/reviewtrust?authSource=reviewtrust
       REVIEWTRUST_MONGO_DB: reviewtrust
     volumes:
