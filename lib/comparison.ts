@@ -8,7 +8,7 @@ export type ComparisonEntry = Pick<AnalysisResult,
 > & {
   id: string;
   reviewArchive?: ReviewArchive;
-  reviewAcquisition?: Pick<ReviewAcquisition, "sourceName" | "productUrl" | "retrievedAt" |
+  reviewAcquisition?: Pick<ReviewAcquisition, "sourceName" | "productUrl" | "retrievedAt" | "acquisitionMode" | "providerFinishedAt" |
     "listingReviewCount" | "listingImageUrl" | "sampleScope" | "partial">;
   classificationCounts?: Pick<AnalysisResult["classificationCounts"], "suspicious">;
   sentimentCounts?: AnalysisResult["sentimentCounts"];
@@ -38,6 +38,7 @@ export async function downloadComparison(left: string, right: string, format: "p
 
 export function sourceKind(item: ComparisonEntry) {
   if (item.reviewArchive) return "Historical archive";
+  if (item.reviewAcquisition?.acquisitionMode === "completed-run") return "Completed Apify run";
   if (item.reviewAcquisition) return "Marketplace retrieval";
   return item.isDemoDataset ? "Demonstration" : item.inputSource || "Unknown";
 }

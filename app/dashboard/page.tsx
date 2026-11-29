@@ -248,10 +248,14 @@ function DashboardContent({ requestedId }: { requestedId: string | null }) {
           <h2 className="font-semibold">Marketplace retrieval</h2>
           <p className="text-muted-foreground">
             {reviewAcquisition.retrievedCount} usable reviews from {reviewAcquisition.providerReviewRows ?? reviewAcquisition.providerRows} review rows ·
-            {" "}{reviewAcquisition.provider} · {new Date(reviewAcquisition.retrievedAt).toLocaleString()}
+            {" "}{reviewAcquisition.provider} · {reviewAcquisition.acquisitionMode === "completed-run" && "Read from completed run on "}
+            {new Date(reviewAcquisition.retrievedAt).toLocaleString()}
             {reviewAcquisition.providerUnits !== undefined && ` · ${reviewAcquisition.providerUnits} provider units`}
             {reviewAcquisition.cacheHit && " · Reused authorized retrieval"}
           </p>
+          {reviewAcquisition.acquisitionMode === "completed-run" && reviewAcquisition.providerFinishedAt && (
+            <p>Collected on {new Date(reviewAcquisition.providerFinishedAt).toLocaleString()}</p>
+          )}
           {reviewAcquisition.sampleScope && <p className="font-medium">{reviewAcquisition.sampleScope}</p>}
           {reviewAcquisition.partial && <p role="status" className="font-medium">Partial retrieval. Analysis covers the available sample.</p>}
           {(reviewAcquisition.listingRating !== undefined || reviewAcquisition.listingRatingCount !== undefined || reviewAcquisition.listingReviewCount !== undefined || reviewAcquisition.listingPrice) && (

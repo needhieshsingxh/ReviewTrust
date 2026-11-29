@@ -8,7 +8,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 from urllib.parse import urlsplit
@@ -28,11 +28,17 @@ IMAGE_HOSTS = {
 AMAZON_ACTOR = "codingfrontend~amazon-reviews-scraper"
 AMAZON_BUILD = "1.1.9"
 PILOT_AMAZON_ACTOR = "w3crawler~amazon-reviews-scraper"
+PILOT_AMAZON_ACTOR_ID = "ZwOleOagtkPhTucGV"
 PILOT_AMAZON_BUILD = "0.1.16"
 PILOT_REVIEW_LIMIT = 5
 PILOT_BUDGET = 100_000  # $0.10 in microdollars
 PILOT_OUTPUT_ALLOWANCE = 10_000  # Hold $0.01 back for provider API reads.
 PILOT_RESPONSE_BYTES = 256_000
+PILOT_DATASET_FIELDS = ",".join((
+    "reviewId", "reviewText", "rating", "reviewDate", "reviewDateIso", "reviewDatePrecision",
+    "verifiedPurchase", "helpfulVotes", "productAsin", "productTitle", "totalReviews",
+    "productRatingValue", "productImageUrl", "reviewerIdentityRedacted",
+))
 APIFY_ID = re.compile(r"[A-Za-z0-9]{5,80}")
 RUNNING = {"READY", "RUNNING", "TIMING-OUT", "ABORTING"}
 MAX_RESPONSE_BYTES = 8_000_000
@@ -40,10 +46,11 @@ MICRO_USD = 1_000_000
 
 
 class AcquisitionError(Exception):
-    def __init__(self, status, detail):
+    def __init__(self, status, detail, *, uncertain=False):
         super().__init__(detail)
         self.status = status
         self.detail = detail
+        self.uncertain = uncertain
 
 
 def env_int(name, default, low, high):
@@ -79,6 +86,8 @@ class ApifySettings:
     flipkart_task: str | None
     local_pilot: bool = False
     pilot_source_basis: str = field(default="", repr=False)
+    completed_run_id: str | None = field(default=None, repr=False)
+    completed_asin: str | None = None
 
     @property
     def actor_charge_limit(self):
@@ -103,6 +112,12 @@ class ApifySettings:
             daily_budget = env_usd("APIFY_DAILY_BUDGET_USD", "2.00")
             timeout = env_int("APIFY_RUN_TIMEOUT_SECONDS", 160, 15, 300)
             cache_seconds = env_int("APIFY_CACHE_TTL_SECONDS", 0, 0, 86400)
+            completed = os.environ.get("APIFY_LOCAL_PILOT_COMPLETED_RUN_ID", "").strip() if local_pilot else ""
+            if completed and not APIFY_ID.fullmatch(completed):
+                raise ValueError("Use a valid Apify completed run ID.")
+            completed_asin = os.environ.get("APIFY_LOCAL_PILOT_COMPLETED_ASIN", "").strip().upper() if local_pilot else ""
+            if completed_asin and (not completed or not re.fullmatch(r"[A-Z0-9]{10}", completed_asin)):
+                raise ValueError("Configure a completed run ID and a matching ten-character ASIN.")
             return cls(
                 token=os.environ.get("APIFY_API_TOKEN", "").strip(),
                 authorized_sites=authorized,
@@ -115,6 +130,8 @@ class ApifySettings:
                 flipkart_task=tasks[1],
                 local_pilot=local_pilot,
                 pilot_source_basis=os.environ.get("APIFY_LOCAL_PILOT_SOURCE_BASIS", "").strip() if local_pilot else "",
+                completed_run_id=completed or None,
+                completed_asin=completed_asin or None,
             )
         except (ValueError, InvalidOperation) as error:
             raise AcquisitionError(503, "Live retrieval has invalid Apify configuration. Check the backend settings.") from error
@@ -145,7 +162,7 @@ def choose_provider(settings, product):
             build=PILOT_AMAZON_BUILD, limit=settings.review_limit,
             actor_input={"productUrls": [product.url], "maxReviewsPerProduct": settings.review_limit,
                          "maxPages": 1, "requestTimeoutMs": 20000, "requestDelayMs": 1000,
-                         "proxyConfiguration": {"useApifyProxy": False}},
+                         "proxyConfiguration": {"useApifyProxy": False}, "redactReviewerIdentity": True},
         )
     if site not in settings.authorized_sites:
         raise AcquisitionError(503, f"Live retrieval for {product.marketplace} requires an authorized review source in the deployment settings.")
@@ -190,6 +207,7 @@ class ApifyClient:
         self.http.close()
 
     def request(self, method, path, **options):
+        submitting = method == "POST" and path.endswith("/runs")
         try:
             with self.http.stream(method, path, **options) as response:
                 code = response.status_code
@@ -202,17 +220,20 @@ class ApifyClient:
                 if code == 404:
                     raise AcquisitionError(502, "The configured Apify Actor, task or output is unavailable.")
                 if not response.is_success:
-                    raise AcquisitionError(502, "Apify could not complete the review request.")
+                    raise AcquisitionError(502, "Apify could not complete the review request.",
+                                           uncertain=submitting and code >= 500)
                 data = bytearray()
                 for chunk in response.iter_bytes():
                     if len(data) + len(chunk) > self.response_limit:
-                        raise AcquisitionError(502, "Apify returned more data than the configured response limit.")
+                        raise AcquisitionError(502, "Apify returned more data than the configured response limit.",
+                                               uncertain=submitting)
                     data.extend(chunk)
                 return json.loads(data)
         except httpx.TimeoutException as error:
-            raise AcquisitionError(504, "Apify timed out. A submitted run may remain visible in Apify Console.") from error
+            raise AcquisitionError(504, "Apify timed out. A submitted run may remain visible in Apify Console.",
+                                   uncertain=submitting) from error
         except (httpx.HTTPError, ValueError) as error:
-            raise AcquisitionError(502, "The Apify response could not be read.") from error
+            raise AcquisitionError(502, "The Apify response could not be read.", uncertain=submitting) from error
 
     def get_run(self, payload):
         run = payload.get("data") if isinstance(payload, dict) else None
@@ -235,9 +256,33 @@ class ApifyClient:
 
     def preflight_pilot(self, settings):
         self.check_pilot_billing(settings)
-        if not settings.pilot_source_basis:
-            raise AcquisitionError(503, "Record the applicable permission for this Amazon India review source "
-                                   "in APIFY_LOCAL_PILOT_SOURCE_BASIS before running the pilot.")
+        require_pilot_source(settings)
+
+    def collect_completed(self, plan, settings, product, update):
+        require_pilot_source(settings)
+        run_id = settings.completed_run_id
+        run = self.get_run(self.request("GET", f"actor-runs/{run_id}"))
+        if (run.get("id") != run_id or run.get("actId") != PILOT_AMAZON_ACTOR_ID
+                or run.get("buildNumber") != plan.build or run.get("status") != "SUCCEEDED"):
+            raise AcquisitionError(422, "Select a successful completed run of the configured Amazon India pilot build.")
+        finished_at = utc_timestamp(run.get("finishedAt"))
+        if finished_at is None:
+            raise AcquisitionError(502, "Apify did not supply a valid collection time for the completed run.")
+        store = provider_id(run.get("defaultKeyValueStoreId"))
+        actor_input = self.request("GET", f"key-value-stores/{store}/records/INPUT")
+        try:
+            urls = actor_input.get("productUrls") if isinstance(actor_input, dict) else None
+            if not isinstance(urls, list) or len(urls) != 1 or not isinstance(urls[0], str):
+                raise ValueError
+            original = normalize_marketplace_url(urls[0])
+        except ValueError as error:
+            raise AcquisitionError(422, "The completed run must contain exactly one supported product URL.") from error
+        if original.site != product.site or original.product_id != product.product_id:
+            raise AcquisitionError(422, "The URL does not match the configured completed Apify run.")
+        cost = number(run.get("usageTotalUsd"), 0, 1000)
+        update("retrieving", providerStatus="SUCCEEDED", providerRunId=run_id, providerCostUsd=cost)
+        rows, provenance = self.review_output(run, run_id, plan, settings, cost, completed=True)
+        return rows, {**provenance, "acquisitionMode": "completed-run", "providerFinishedAt": finished_at}
 
     def collect(self, plan, settings, update):
         options = {
@@ -250,8 +295,12 @@ class ApifyClient:
             options["forcePermissionLevel"] = "LIMITED_PERMISSIONS"
         update("starting")
         # A timeout can happen after Apify accepts a POST. Never repeat the start request automatically.
-        run = self.get_run(self.request("POST", plan.endpoint, params=options, json=plan.actor_input))
-        run_id = provider_id(run.get("id"))
+        response = self.request("POST", plan.endpoint, params=options, json=plan.actor_input)
+        try:
+            run = self.get_run(response)
+            run_id = provider_id(run.get("id"))
+        except AcquisitionError as error:
+            raise AcquisitionError(error.status, error.detail, uncertain=True) from error
         deadline = time.monotonic() + settings.run_timeout + 15
         try:
             while run.get("status") in RUNNING:
@@ -279,22 +328,57 @@ class ApifyClient:
         if settings.local_pilot and (cost is None or cost > settings.actor_charge_limit / MICRO_USD):
             raise AcquisitionError(502, "Apify did not confirm a run cost within the pilot's Actor cap. "
                                    "No output was fetched.")
+        return self.review_output(run, run_id, plan, settings, cost)
+
+    def review_output(self, run, run_id, plan, settings, cost, *, completed=False):
         store = provider_id(run.get("defaultKeyValueStoreId"))
         summary = self.request("GET", f"key-value-stores/{store}/records/OUTPUT_SUMMARY")
         if not isinstance(summary, dict):
             raise AcquisitionError(502, "The Apify Actor did not supply a review summary.")
-        count = pilot_review_count(summary, plan.limit) if settings.local_pilot else production_review_count(summary)
+        count = pilot_review_count(summary, 50 if completed else plan.limit) if settings.local_pilot else production_review_count(summary)
         dataset = provider_id(run.get("defaultDatasetId"))
-        rows = self.request("GET", f"datasets/{dataset}/items", params={"clean": "true", "limit": plan.limit})
+        if completed:
+            metadata = self.get_run(self.request("GET", f"datasets/{dataset}"))
+            if (metadata.get("id") != dataset or metadata.get("actRunId") != run_id
+                    or metadata.get("actId") != run.get("actId")
+                    or nonnegative_int(metadata.get("cleanItemCount")) != count):
+                raise AcquisitionError(502, "The completed Apify dataset does not match its run or reported count.")
+        params = {"clean": "true", "limit": plan.limit}
+        if settings.local_pilot:
+            params["fields"] = PILOT_DATASET_FIELDS
+        rows = self.request("GET", f"datasets/{dataset}/items", params=params)
         if not isinstance(rows, list):
             raise AcquisitionError(502, "The Apify review dataset returned an unexpected format.")
         if len(rows) != min(count, plan.limit):
             raise AcquisitionError(502, "Apify's dataset rows do not match its reported count.")
+        if settings.local_pilot and not completed and any(
+            not isinstance(row, dict) or row.get("reviewerIdentityRedacted") is not True for row in rows
+        ):
+            raise AcquisitionError(502, "Apify did not confirm reviewer identity redaction for every row.")
         build = optional_text(run.get("buildNumber"), 40) or plan.build
-        return rows[:plan.limit], {
+        provenance = {
             "runId": run_id, "providerCostUsd": cost,
             "actorBuild": build, "providerStatus": "SUCCEEDED", "retrievedAt": datetime.now(timezone.utc).isoformat(),
         }
+        if completed:
+            provenance["providerReviewRows"] = count
+        return rows[:plan.limit], provenance
+
+
+def require_pilot_source(settings):
+    if not settings.pilot_source_basis:
+        raise AcquisitionError(503, "Record the applicable permission for this Amazon India review source "
+                               "in APIFY_LOCAL_PILOT_SOURCE_BASIS before running the pilot.")
+
+
+def utc_timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(timezone.utc).isoformat() if parsed.tzinfo else None
 
 
 def pilot_review_count(summary, limit):
@@ -411,7 +495,7 @@ def listing_image(value):
     return None
 
 
-def normalize_reviews(rows, product, limit):
+def normalize_reviews(rows, product, limit, *, redact_reviewers=False):
     records, ids, duplicates = [], set(), set()
     size = 0
     title = None
@@ -430,13 +514,22 @@ def normalize_reviews(rows, product, limit):
         text = text.strip()
         if size + len(text) > MAX_BATCH_TEXT:
             continue
-        date = review_date(row.get("reviewDate"))
-        reviewer = stable_reviewer(row, product)
+        posted = review_date(row.get("reviewDate"))
+        precision = row.get("reviewDatePrecision")
+        if precision is not None:
+            posted = posted if precision == "day" else None
+            iso = row.get("reviewDateIso")
+            if precision == "day" and isinstance(iso, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso):
+                try:
+                    posted = date.fromisoformat(iso).isoformat()
+                except ValueError:
+                    pass
+        reviewer = None if redact_reviewers else stable_reviewer(row, product)
         identity = optional_text(row.get("reviewId") or row.get("recordId"), 160)
         normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
         # De-duplicate the same text/rating/date only if there is also a stable reviewer.
-        signature = (normalized, int(stars), date, reviewer)
-        if not identity:
+        signature = (normalized, int(stars), posted, reviewer)
+        if not identity and not redact_reviewers:
             # Without an ID, use the available visible fields to reject repeated dataset rows.
             signature += (optional_text(row.get("reviewerName"), 160),)
         key = identity or json.dumps(signature, ensure_ascii=False)
@@ -448,7 +541,7 @@ def normalize_reviews(rows, product, limit):
         try:
             records.append(Review(
                 review_id="apify-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:32],
-                review_text=text, rating=int(stars), review_date=date, reviewer_id=reviewer,
+                review_text=text, rating=int(stars), review_date=posted, reviewer_id=reviewer,
                 helpful_votes=nonnegative_int(row.get("helpfulVotes")), product_id=product.product_id,
                 verified_purchase=badge if type(badge) is bool else None,
             ))

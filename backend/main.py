@@ -18,9 +18,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from pymongo import DESCENDING, MongoClient, timeout as mongo_timeout
-from pymongo.errors import PyMongoError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from .acquisition_jobs import cached_reviews, job_document, reserve_budget, run_marketplace_job, stores
+from .acquisition_jobs import (
+    cached_reviews, job_document, pilot_settings_for_product, reserve_budget, run_marketplace_job, stores,
+)
 from .ai import metadata as ai_metadata
 from .ai_cache import cached_summary, create_summary, delete_summaries
 from . import amazon_archive
@@ -155,6 +157,8 @@ def storage_ready(state, deadline):
                     initialize_indexes(db)
                     collection.create_index([("owner", 1), ("analysisDate", DESCENDING), ("_id", DESCENDING)])
                     jobs, ledger = stores(collection)
+                    jobs.create_index([("owner", 1), ("productKey", 1)], unique=True,
+                                      partialFilterExpression={"active": True})
                     for temporary in (jobs, ledger, db.ai_summaries, db.analysis_progress):
                         temporary.create_index("expiresAt", expireAfterSeconds=0)
                     db.ai_summaries.create_index([("owner", 1), ("analysisIds", 1)])
@@ -443,32 +447,57 @@ def start_live_analysis(
             raise AcquisitionError(503, "Set REVIEWTRUST_LIVE_PROVIDER to auto, apify or enrichednow.")
         site = SCRAPERS[product.site][0]
         peer = request.client.host if request.client else None
-        pilot = selected != "enrichednow" and local_pilot_enabled(state.auth.origin, peer)
+        pilot = site == "amazon-in" and selected != "enrichednow" and local_pilot_enabled(state.auth.origin, peer)
         enriched = selected == "enrichednow" or (selected == "auto" and not pilot and site in configured_sites())
         if not enriched and not pilot and selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip():
             apify = ApifySettings.from_env()
             enriched = site not in apify.authorized_sites or not apify.token
         provider_name = "EnrichedNow" if enriched else "Apify"
         settings = EnrichedSettings.from_env() if enriched else ApifySettings.from_env(local_pilot=pilot)
+        if pilot:
+            settings = pilot_settings_for_product(settings, product)
         plan = choose_enriched(settings, product) if enriched else choose_provider(settings, product)
         model = require_model(request)
         if (model["evaluation"].get("study") != "amazon"
                 or model["evaluation"].get("selectedModel") != "Logistic Regression"
                 or state.screening != {"method": "ml-only", "threshold": 49, "source": "Amazon validation"}):
             raise AcquisitionError(503, "Live retrieval requires the released Amazon Logistic Regression artifact at cutoff 49.")
-        previous = None if enriched else cached_reviews(state.collection, owner, product, plan, settings)
+        if not state.storage_ready and not storage_ready(state, 2):
+            raise AcquisitionError(503, "Analysis storage is initializing. Try again in a moment.")
         jobs, ledger = stores(state.collection)
-        if previous is None and not pilot:
-            reserve_budget(ledger, settings, enriched_units=plan.run_units if enriched else None)
+        job_id = uuid4().hex
+        job = job_document(job_id, owner, product, plan, settings.run_timeout, provider_name)
+        active = {"owner": owner, "productKey": job["productKey"], "active": True}
+        if existing := jobs.find_one(active):
+            return queued_job(existing)
+        rate_limit(request, "marketplace-intake", email=owner, limit=60, account_limit=15)
+        try:
+            jobs.insert_one(job)
+        except DuplicateKeyError:
+            existing = jobs.find_one(active)
+            if existing is None:
+                raise AcquisitionError(409, "A previous retrieval just finished. Check history or submit the product again.") from None
+            return queued_job(existing)
+        try:
+            previous = None if enriched else cached_reviews(state.collection, owner, product, plan, settings)
+            if previous is None and not pilot:
+                reserve_budget(ledger, settings, enriched_units=plan.run_units if enriched else None)
+        except AcquisitionError as error:
+            jobs.update_one({"_id": job_id, "owner": owner}, {"$set": {
+                "stage": "failed", "detail": error.detail, "errorStatus": error.status,
+            }, "$unset": {"active": ""}})
+            raise
     except AcquisitionError as error:
         raise HTTPException(error.status, error.detail) from error
 
-    job_id = uuid4().hex
-    jobs.insert_one(job_document(job_id, owner, product, plan, settings.run_timeout, provider_name))
     background.add_task(run_marketplace_job, state, job_id, owner, product, plan, settings, previous,
                         provider_name=provider_name)
-    return {"id": job_id, "stage": "queued", "marketplace": product.marketplace, "provider": provider_name,
-            "productId": product.product_id, "reviewLimit": plan.limit}
+    return queued_job(job)
+
+
+def queued_job(job):
+    return {"id": job["_id"], "stage": "queued",
+            **{key: job[key] for key in ("marketplace", "provider", "productId", "reviewLimit")}}
 
 
 @app.get("/api/marketplace/jobs/{job_id}")

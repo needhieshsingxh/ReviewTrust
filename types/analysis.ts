@@ -158,6 +158,8 @@ export interface ReviewAcquisition {
   sourceName: string;
   productUrl: string;
   retrievedAt: string;
+  acquisitionMode?: "completed-run";
+  providerFinishedAt?: string;
   reviewLimit: number;
   providerRows: number;
   retrievedCount: number;

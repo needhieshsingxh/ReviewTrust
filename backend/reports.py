@@ -134,6 +134,8 @@ def csv_report(result):
     if retrieval:
         columns.extend(("marketplace_url", "review_provider", "retrieved_at", "provider_review_rows",
                         "retrieved_review_count", "cache_hit", "verified_purchase", "helpful_votes"))
+        if retrieval.get("acquisitionMode") == "completed-run":
+            columns.extend(("acquisition_mode", "original_collection_finished_at"))
     ai_summary = result.get("aiSummary")
     if ai_summary:
         columns.append("ai_summary_json")
@@ -161,6 +163,8 @@ def csv_report(result):
                 retrieval["productUrl"], retrieval["sourceName"], retrieval["retrievedAt"], retrieval["providerRows"],
                 retrieval["retrievedCount"], retrieval["cacheHit"], review.get("verified_purchase"), review.get("helpful_votes"),
             )
+            if retrieval.get("acquisitionMode") == "completed-run":
+                fields += ("completed-run", retrieval["providerFinishedAt"])
         if ai_summary:
             fields += (json.dumps(ai_summary, ensure_ascii=False) if index == 0 else "",)
         if has_language:
@@ -170,6 +174,9 @@ def csv_report(result):
         fields = dict(zip(LANGUAGE_COLUMNS, language_fields(result, review), strict=True))
         fields.update(review_id=review["review_id"], review_text=review["review_text"], rating=review["rating"],
                       review_date=review.get("review_date"), screening_decision="Unassessed")
+        if retrieval.get("acquisitionMode") == "completed-run":
+            fields.update(acquisition_mode="completed-run", original_collection_finished_at=retrieval["providerFinishedAt"],
+                          review_provider=retrieval["sourceName"], retrieved_at=retrieval["retrievedAt"])
         writer.writerow(safe_cell(fields.get(column)) for column in columns)
     return output.getvalue().encode("utf-8-sig")
 
@@ -223,6 +230,9 @@ def pdf_report(result):
                 ("Usable reviews from provider", f"{retrieval['retrievedCount']} of {retrieval['providerRows']}"
                                                  + (" (authorized cache)" if retrieval["cacheHit"] else "")),
             ))
+            if retrieval.get("acquisitionMode") == "completed-run":
+                rows.extend((("Acquisition mode", "Read from a completed Apify run"),
+                             ("Original collection finished (UTC)", retrieval["providerFinishedAt"])))
     if result.get("modelDataset"):
         rows.append(("Training corpus", result["modelDataset"]))
     if result.get("modelPositiveLabel"):

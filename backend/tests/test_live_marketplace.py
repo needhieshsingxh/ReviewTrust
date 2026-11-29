@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from pymongo import MongoClient
 
 from backend.acquisition_jobs import reserve_budget
 from backend.apify_reviews import (
-    AcquisitionError, ApifyClient, ApifySettings, choose_provider, local_pilot_enabled, normalize_reviews,
+    AcquisitionError, ApifyClient, ApifySettings, PILOT_AMAZON_ACTOR_ID, choose_provider, local_pilot_enabled, normalize_reviews,
 )
 from backend.intake import normalize_marketplace_url
 from backend.main import app
@@ -28,7 +29,9 @@ SETTINGS = {
     "APIFY_AMAZON_TASK_ID": "", "APIFY_FLIPKART_TASK_ID": "TestFlipkartTask",
     "APIFY_REVIEW_LIMIT": "20", "APIFY_MAX_RUN_USD": ".25", "APIFY_DAILY_BUDGET_USD": ".50",
     "APIFY_RUN_TIMEOUT_SECONDS": "30", "APIFY_CACHE_TTL_SECONDS": "600",
-    "APIFY_LOCAL_PILOT": "false", "APIFY_LOCAL_PILOT_SOURCE_BASIS": "", "REVIEWTRUST_LIVE_PROVIDER": "apify",
+    "APIFY_LOCAL_PILOT": "false", "APIFY_LOCAL_PILOT_SOURCE_BASIS": "", "APIFY_LOCAL_PILOT_COMPLETED_RUN_ID": "",
+    "APIFY_LOCAL_PILOT_COMPLETED_ASIN": "",
+    "REVIEWTRUST_LIVE_PROVIDER": "apify",
 }
 
 
@@ -88,6 +91,46 @@ class FakeTransport:
             "id": "TestRun0001", "status": status, "defaultDatasetId": "TestDataset01",
             "defaultKeyValueStoreId": "TestStore01", "usageTotalUsd": 0.0123,
         }})
+
+
+class CompletedRunTransport:
+    def __init__(self):
+        self.paths = []
+
+    def __call__(self, request):
+        assert request.method == "GET", request.method
+        path = request.url.path
+        self.paths.append(path)
+        if path.endswith("/TestRun0001"):
+            data = FakeTransport.run("SUCCEEDED").json()["data"]
+            return httpx.Response(200, json={"data": {
+                **data, "actId": PILOT_AMAZON_ACTOR_ID, "buildNumber": "0.1.16",
+                "finishedAt": "2026-02-12T11:10:04Z",
+            }})
+        if path.endswith("/INPUT"):
+            return httpx.Response(200, json={"productUrls": [AMAZON], "maxReviewsPerProduct": 10})
+        if path.endswith("/OUTPUT_SUMMARY"):
+            return httpx.Response(200, json={
+                "status": "SUCCEEDED", "dataStatus": "COMPLETE", "successfulItems": 2,
+                "directTransport": True, "usedProxy": False, "requestErrorCount": 0, "blockedCount": 0,
+            })
+        if path.endswith("/datasets/TestDataset01"):
+            return httpx.Response(200, json={"data": {
+                "id": "TestDataset01", "actRunId": "TestRun0001", "actId": PILOT_AMAZON_ACTOR_ID, "cleanItemCount": 2,
+            }})
+        if path.endswith("/items"):
+            fields = request.url.params["fields"].split(",")
+            assert request.url.params["limit"] == "5"
+            assert "reviewText" in fields and "reviewerName" not in fields and "reviewerProfileUrl" not in fields
+            return httpx.Response(200, json=[
+                {**dataset_rows("B08N5WRWNW")[0], "reviewDate": "Unrecognized displayed date",
+                 "reviewDateIso": "2025-01-10", "reviewDatePrecision": "day",
+                 "reviewerName": "Private reviewer name", "reviewerProfileUrl": "https://www.amazon.in/gp/profile/amzn1.account.Fixture",
+                 "reviewerIdentityRedacted": False},
+                {**dataset_rows("B08N5WRWNW")[1], "reviewDateIso": "2025-01-01", "reviewDatePrecision": "month",
+                 "reviewText": "この製品は毎日使用しています。", "locale": "en-IN"},
+            ])
+        raise AssertionError(path)
 
 
 class ProviderTests(unittest.TestCase):
@@ -173,6 +216,7 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(plan.actor_input["productUrls"], [self.amazon.url])
             self.assertEqual((plan.limit, plan.actor_input["maxReviewsPerProduct"]), (5, 5))
             self.assertFalse(plan.actor_input["proxyConfiguration"]["useApifyProxy"])
+            self.assertIs(plan.actor_input["redactReviewerIdentity"], True)
             with self.assertRaisesRegex(AcquisitionError, "No permitted public Flipkart Actor"):
                 choose_provider(pilot, normalize_marketplace_url(FLIPKART))
 
@@ -345,6 +389,7 @@ class LiveMarketplaceApiTests(unittest.TestCase):
                     row["productAsin"] = row.pop("productId")
                     row["productRating"] = "4.2 out of 5"
                     row["productRatingValue"] = 4.2
+                    row["reviewerIdentityRedacted"] = True
                 return httpx.Response(200, json=rows)
             return response
 
@@ -392,6 +437,106 @@ class LiveMarketplaceApiTests(unittest.TestCase):
             self.assertNotIn("cacheKey", result["reviewAcquisition"])
             self.assertEqual(capped["errorStatus"], 429)
             self.assertEqual(sum(req.url.path.endswith("/runs") for req in fake.requests), 1)
+
+    def test_completed_pilot_is_read_only_matches_the_url_and_preserves_provenance(self):
+        loopback = TestClient(app, client=("127.0.0.1", 50000))
+        self.addCleanup(loopback.close)
+        provider = CompletedRunTransport()
+        with patch.dict(os.environ, {
+            "APIFY_LOCAL_PILOT": "true", "APIFY_AUTHORIZED_MARKETPLACES": "",
+            "APIFY_LOCAL_PILOT_COMPLETED_RUN_ID": "TestRun0001",
+        }), patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **options: ApifyClient(
+            token, transport=httpx.MockTransport(provider), **options,
+        )):
+            def run(url):
+                response = loopback.post("/api/analyze/url/live", headers=self.owner, data={"url": url})
+                self.assertEqual(response.status_code, 202, response.text)
+                return response.json()["id"]
+
+            denied = run(AMAZON)
+            self.assertIn("APIFY_LOCAL_PILOT_SOURCE_BASIS", self.status(denied).json()["detail"])
+            self.assertEqual(provider.paths, [])
+            with patch.dict(os.environ, {"APIFY_LOCAL_PILOT_SOURCE_BASIS": "Private test basis"}):
+                mismatch = run("https://www.amazon.in/dp/B0DG4WXBCF")
+                self.assertEqual(self.status(mismatch).json()["errorStatus"], 422)
+                self.assertEqual(len(provider.paths), 2)
+                job = run(AMAZON)
+                self.assertEqual(self.status(job).json()["stage"], "complete")
+                provider_calls = len(provider.paths)
+                reused = run("https://www.amazon.in/dp/B08N5WRWNW?th=1")
+                self.assertEqual(len(provider.paths), provider_calls)
+                cached = self.client.get(f"/api/analyses/{reused}", headers=self.owner).json()["reviewAcquisition"]
+                self.assertTrue(cached["cacheHit"])
+                self.assertEqual(cached["requestCostUsd"], 0)
+        path = f"/api/analyses/{job}"
+        self.assertEqual(self.client.get(path, headers=self.other).status_code, 404)
+        response = self.client.get(path, headers=self.owner)
+        result = response.json()
+        self.assertEqual(result["screening"]["threshold"], 49)
+        self.assertEqual(result["analyzedReviews"][0]["review_date"], "2025-01-10")
+        self.assertNotIn("Private reviewer name", response.text)
+        self.assertNotIn("amzn1.account", response.text)
+        self.assertIsNone(result["analyzedReviews"][0].get("reviewer_id"))
+        self.assertEqual(len(result["unassessedReviews"]), 1)
+        self.assertIsNone(result["unassessedReviews"][0].get("review_date"))
+        self.assertEqual(self.ledger.find_one()["reserved"], 20_000)
+        acquisition = result["reviewAcquisition"]
+        self.assertEqual(acquisition["acquisitionMode"], "completed-run")
+        self.assertEqual(acquisition["providerFinishedAt"], "2026-02-12T11:10:04+00:00")
+        self.assertFalse(acquisition["cacheHit"])
+        csv = self.client.get(f"{path}/report/csv", headers=self.owner).text
+        self.assertIn("original_collection_finished_at", csv)
+        self.assertEqual(csv.count("completed-run"), 2)
+        self.assertTrue(self.client.get(f"{path}/report/pdf", headers=self.owner).content.startswith(b"%PDF-"))
+
+    def test_concurrent_variants_share_one_job_and_reservation(self):
+        started, release = Event(), Event()
+        fake = FakeTransport(running=False)
+
+        def transport(request):
+            if request.url.path.endswith("/runs"):
+                started.set()
+                if not release.wait(timeout=10):
+                    raise AssertionError("Duplicate submission did not finish")
+            return fake(request)
+
+        with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **opts: ApifyClient(
+            token, transport=httpx.MockTransport(transport), **opts,
+        )), ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.post, AMAZON)
+            try:
+                self.assertTrue(started.wait(timeout=10))
+                other = self.post("https://amazon.in/gp/product/B08N5WRWNW?tag=test")
+                self.assertEqual(other.status_code, 202)
+            finally:
+                release.set()
+            original = first.result()
+        self.assertEqual(original.json()["id"], other.json()["id"])
+        self.assertEqual(self.ledger.find_one()["reserved"], 250_000)
+        self.assertEqual(sum(request.url.path.endswith("/runs") for request in fake.requests), 1)
+
+    def test_uncertain_paid_start_is_not_submitted_again(self):
+        requests = []
+
+        def transport(request):
+            requests.append(request)
+            if "B0DG4WXBCF" in request.content.decode():
+                return httpx.Response(201, json={})
+            raise httpx.ReadTimeout("Test interruption after submission", request=request)
+
+        with patch.dict(os.environ, {"APIFY_DAILY_BUDGET_USD": ".50"}), patch(
+            "backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **opts: ApifyClient(
+            token, transport=httpx.MockTransport(transport), **opts,
+            )
+        ):
+            for url, error_status in ((AMAZON, 504), ("https://www.amazon.in/dp/B0DG4WXBCF", 502)):
+                response = self.post(url)
+                self.assertEqual(response.status_code, 202, response.text)
+                first = response.json()["id"]
+                self.assertEqual(self.status(first).json()["errorStatus"], error_status)
+                self.assertEqual(first, self.post(url).json()["id"])
+        self.assertEqual(self.ledger.find_one()["reserved"], 500_000)
+        self.assertEqual(len(requests), 2)
 
     def test_budget_is_atomic_under_concurrent_requests(self):
         config = ApifySettings.from_env()

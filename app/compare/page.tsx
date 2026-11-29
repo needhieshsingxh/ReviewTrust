@@ -154,6 +154,9 @@ function ResultCard({ item, label }: { item: ComparisonEntry; label: string }) {
           </>}
           {acquisition && <>
             <DataLine label="Retrieved at" value={dateText(acquisition.retrievedAt)} />
+            {acquisition.acquisitionMode === "completed-run" && acquisition.providerFinishedAt && (
+              <DataLine label="Original collection finished" value={dateText(acquisition.providerFinishedAt)} />
+            )}
             <DataLine label="Marketplace listing review count" value={acquisition.listingReviewCount} />
           </>}
         </dl>

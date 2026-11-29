@@ -19,6 +19,7 @@ FIELDS = (
     "reviewArchive.datasetChecksum", "reviewArchive.release", "reviewAcquisition.sourceName",
     "reviewAcquisition.productUrl", "reviewAcquisition.retrievedAt", "reviewAcquisition.listingReviewCount",
     "reviewAcquisition.listingImageUrl", "reviewAcquisition.sampleScope", "reviewAcquisition.partial",
+    "reviewAcquisition.acquisitionMode", "reviewAcquisition.providerFinishedAt",
 )
 PROJECTION = {"_id": 0, **dict.fromkeys(FIELDS, 1)}
 
@@ -36,7 +37,9 @@ INTERPRETATION = "These experimental indicators describe the reviewed samples. P
 def source_kind(item):
     if item.get("reviewArchive"):
         return "Historical archive"
-    if item.get("reviewAcquisition"):
+    if acquisition := item.get("reviewAcquisition"):
+        if acquisition.get("acquisitionMode") == "completed-run":
+            return "Completed Apify run"
         return "Marketplace retrieval"
     return "Demonstration" if item.get("isDemoDataset") else item.get("inputSource") or "Unknown"
 
@@ -60,7 +63,7 @@ def comparison_notes(left, right):
     if method(left) != method(right) or not method(left)[0] or not method(right)[0]:
         warnings.append("The scoring methods or screening cutoffs differ or could not be confirmed.")
     kinds = {source_kind(left), source_kind(right)}
-    if kinds == {"Historical archive", "Marketplace retrieval"}:
+    if "Historical archive" in kinds and kinds & {"Marketplace retrieval", "Completed Apify run"}:
         warnings.append("This comparison pairs historical reviews with a marketplace retrieval from a different collection period.")
     elif source_signature(left) != source_signature(right):
         warnings.append("The review sources differ. Their collection methods or time periods may differ.")
@@ -146,6 +149,8 @@ def comparison_report(left, right, format_name, ai_summary=None):
             ("Reported collection period", archive.get("collectionPeriod")),
             ("Review dates in sample", " to ".join(dates) if all(dates) else None),
             ("Retrieved at (UTC)", acquisition.get("retrievedAt")),
+            ("Original collection finished (UTC)", acquisition.get("providerFinishedAt")
+             if acquisition.get("acquisitionMode") == "completed-run" else None),
             ("Marketplace sample scope", acquisition.get("sampleScope")),
             ("Partial retrieval", "Yes" if acquisition.get("partial") else None),
             ("Usable reviews in archive", archive.get("archivedReviewCount")),
