@@ -12,7 +12,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from pymongo import MongoClient
 
-from backend.amazon_archive import ARCHIVE, SAMPLE_LIMIT, lookup
+from backend.amazon_archive import ARCHIVE, CATALOG_LIMIT, SAMPLE_LIMIT, catalog, get_index, lookup
 from backend.intake import normalize_marketplace_url
 from backend.main import app
 from backend.tests.auth_support import ORIGIN, register
@@ -45,6 +45,27 @@ class ArchiveLookupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 lookup(normalize_marketplace_url(EXAMPLE), path)
 
+    def test_full_index_catalog_and_exact_marketplace_matching(self):
+        index = get_index()
+        self.assertEqual(index.counts, {
+            "archiveRows": 381734, "archiveAsins": 3389, "supportedProducts": 3388,
+            "usableReviews": 381726, "uniqueReviewIds": 381726, "productsWithFullSample": 1639,
+        })
+        with patch("backend.amazon_archive.build_index", side_effect=AssertionError("Warm lookup opened the ZIP")):
+            first = catalog()
+            second = catalog(offset=first["nextOffset"])
+            self.assertEqual(len(first["entries"]), CATALOG_LIMIT)
+            self.assertEqual(second["previousOffset"], 0)
+            self.assertTrue({row["asin"] for row in first["entries"]}.isdisjoint(row["asin"] for row in second["entries"]))
+            self.assertEqual(catalog(search="revlon one-step")["entries"][0]["asin"], "B01LSUQSB0")
+            mobile = "https://amazon.com/gp/aw/d/b01lsuqsb0?tag=tracking"
+            match, = catalog(search=mobile)["entries"]
+            self.assertEqual(match["asin"], "B01LSUQSB0")
+            self.assertEqual(len(lookup(normalize_marketplace_url(mobile))[0]), SAMPLE_LIMIT)
+            india = mobile.replace("amazon.com", "amazon.in")
+            self.assertEqual(catalog(search=india)["entries"], [])
+            self.assertIsNone(lookup(normalize_marketplace_url(india)))
+
 
 @unittest.skipUnless(MONGO_URI and ARCHIVE.is_file(), "Install the archive and set REVIEWTRUST_TEST_MONGO_URI.")
 class ArchiveApiTests(unittest.TestCase):
@@ -57,9 +78,16 @@ class ArchiveApiTests(unittest.TestCase):
             try:
                 with TestClient(app) as client:
                     route = "/api/analyze/url/archive"
+                    self.assertEqual(client.get("/api/archive/products").status_code, 401)
                     self.assertEqual(client.post(route, headers={"Origin": ORIGIN}, data={"url": EXAMPLE}).status_code, 401)
                     _, owner = register(client, "Archivist")
                     _, other = register(client, "Other")
+                    products = client.get("/api/archive/products", params={"search": "B01LSUQSB0"}, headers=owner)
+                    self.assertEqual(products.status_code, 200)
+                    self.assertEqual(products.headers["Cache-Control"], "private, no-store")
+                    entry, = products.json()["entries"]
+                    self.assertEqual(set(entry), {"asin", "name", "url", "reviewCount", "reviewDateFrom", "reviewDateThrough"})
+                    self.assertEqual(entry["asin"], "B01LSUQSB0")
                     wrong_site = client.post(route, headers=owner, data={"url": EXAMPLE.replace("amazon.com", "amazon.in")})
                     self.assertEqual(wrong_site.status_code, 422)
                     self.assertEqual(client.post(route, headers=owner, data={"url": ABSENT}).status_code, 404)

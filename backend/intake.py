@@ -85,14 +85,14 @@ def normalize_marketplace_url(raw_url):
         raise ValueError(message) from error
     if host in AMAZON_HOSTS:
         match = re.fullmatch(
-            r"/(?:[A-Za-z0-9._%~-]+/)?(?:dp|gp/product|product-reviews)/([A-Za-z0-9]{10})(?:/[^/]+)*/?",
+            r"/(?:[A-Za-z0-9._%~-]+/)?(?:dp|gp/product|gp/aw/d|product-reviews)/([A-Za-z0-9]{10})(?:/[^/]+)*/?",
             url.path,
         )
         if match:
             asin = match[1].upper()
             domain = host.removeprefix("www.")
             return MarketplaceProduct("Amazon", asin, f"https://www.{domain}/dp/{asin}", domain, asin)
-        raise ValueError("Use an Amazon product URL containing /dp/ and a 10-character ASIN.")
+        raise ValueError("Use a full Amazon product URL with a 10-character ASIN, such as /dp/ASIN.")
     if host in FLIPKART_HOSTS:
         pids = parse_qs(url.query, keep_blank_values=True).get("pid", [])
         match = re.fullmatch(r"/(?:([A-Za-z0-9._%~-]+)/)?(?:p|product-reviews)/(itm[A-Za-z0-9]{5,29})/?", url.path)

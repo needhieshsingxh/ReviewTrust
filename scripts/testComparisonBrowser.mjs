@@ -151,7 +151,7 @@ try {
       await page.getByLabel("Product B input", { exact: true }).selectOption("url");
       await inputB.fill(url("ZZZZZZZZZZ"));
       await page.getByRole("button", { name: "Analyze remaining product" }).click();
-      await page.getByRole("alert").filter({ hasText: "no usable reviews in this archive" }).waitFor();
+      await page.getByRole("alert").filter({ hasText: "Historical reviews are unavailable for ASIN ZZZZZZZZZZ" }).waitFor();
       await cards[0].waitFor();
       await chooseSaved(1, ids[1]);
       await insight.waitFor();

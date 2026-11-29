@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAnalysis } from "@/context/AnalysisContext";
+import { ArchiveCatalog } from "@/components/ArchiveCatalog";
 import demoReviewsData from "@/data/demoReviews.json";
 import type { Review } from "@/types/review";
 import { request, retrievalMessage, type AnalysisInput } from "@/lib/api";
@@ -32,6 +33,7 @@ function AnalyzeContent() {
   const [csvError, setCsvError] = useState<string | null>(null);
   const [isDemoCsv, setIsDemoCsv] = useState(false);
   const [productUrl, setProductUrl] = useState("");
+  const productUrlInput = useRef<HTMLInputElement>(null);
   const [urlFile, setUrlFile] = useState<File>();
   const [urlSourceChoice, setUrlSource] = useState<string>();
   const [archiveAvailable, setArchiveAvailable] = useState(false);
@@ -533,7 +535,7 @@ function AnalyzeContent() {
           </div>
           <label className="block text-xs font-medium text-muted-foreground">
             Product URL
-            <input required type="url" value={productUrl} onChange={(event) => setProductUrl(event.target.value)}
+            <input ref={productUrlInput} required type="url" value={productUrl} onChange={(event) => setProductUrl(event.target.value)}
               placeholder={urlSource === "archive" ? "https://www.amazon.com/dp/B01LSUQSB0" : "https://www.amazon.in/dp/B08N5WRWNW"} maxLength={2048}
               className="mt-1 w-full px-3 py-2 rounded-md border border-border bg-background text-foreground" />
           </label>
@@ -548,15 +550,6 @@ function AnalyzeContent() {
               <option value="snapshot">Configured snapshot</option>
             </select>
           </label>
-          {urlSource === "archive" && (
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <span className="text-muted-foreground">Archive examples</span>
-              <button type="button" onClick={() => setProductUrl("https://www.amazon.com/dp/B01LSUQSB0")}
-                className="text-primary font-medium underline">Revlon hair dryer</button>
-              <button type="button" onClick={() => setProductUrl("https://www.amazon.com/dp/B076F5P28T")}
-                className="text-primary font-medium underline">Jelly Comb wireless mouse</button>
-            </div>
-          )}
           {urlSource === "csv" && (
             <label className="block text-xs font-medium text-muted-foreground">
               Authorized review CSV
@@ -571,6 +564,12 @@ function AnalyzeContent() {
           </div>
         </form>
       )}
+      {activeTab === "url" && archiveAvailable && <ArchiveCatalog disabled={working} onSelect={(url) => {
+        setProductUrl(url);
+        setUrlSource(undefined);
+        setFormError(null);
+        productUrlInput.current?.focus();
+      }} />}
     </div>
   );
 }

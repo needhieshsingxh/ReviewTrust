@@ -356,11 +356,32 @@ def url_analysis(
     )
 
 
+def require_local_archive(request):
+    if urlsplit(request.app.state.auth.origin).hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise HTTPException(403, "The historical research archive is available for local demonstrations.")
+
+
+def read_local_archive(operation, *args):
+    try:
+        return operation(*args)
+    except FileNotFoundError as error:
+        raise HTTPException(503, "The Amazon research archive is missing. Install the pinned Amazon ZIP as documented in the README.") from error
+    except (OSError, ValueError, BadZipFile):
+        LOGGER.exception("Could not load the local Amazon research archive")
+        raise HTTPException(503, "The Amazon research archive could not be verified or read. Check the ZIP and its checksum in the README.") from None
+
+
+@app.get("/api/archive/products")
+def archive_products(request: Request, owner: Owner, search: Annotated[str, Query(max_length=2048)] = "",
+                     offset: Annotated[int, Query(ge=0, le=100_000)] = 0):
+    require_local_archive(request)
+    return read_local_archive(amazon_archive.catalog, search, offset)
+
+
 @app.post("/api/analyze/url/archive", status_code=201)
 def archived_url_analysis(request: Request, owner: Owner, progress: LocalProgress,
                           url: Annotated[str, Form(max_length=2048)]):
-    if urlsplit(request.app.state.auth.origin).hostname not in {"localhost", "127.0.0.1", "::1"}:
-        raise HTTPException(403, "The historical research archive is available for local demonstrations.")
+    require_local_archive(request)
     try:
         product = normalize_marketplace_url(url.strip())
     except ValueError as error:
@@ -370,14 +391,9 @@ def archived_url_analysis(request: Request, owner: Owner, progress: LocalProgres
 
     require_model(request)
     progress("archive-lookup")
-    try:
-        match = amazon_archive.lookup(product)
-    except FileNotFoundError as error:
-        raise HTTPException(503, "The Amazon research archive is missing. Install the pinned Amazon ZIP as documented in the README.") from error
-    except (OSError, ValueError, BadZipFile) as error:
-        raise HTTPException(503, "The Amazon research archive could not be verified or read. Check the ZIP and its checksum in the README.") from error
+    match = read_local_archive(amazon_archive.lookup, product)
     if match is None:
-        raise HTTPException(404, f"ASIN {product.product_id} has no usable reviews in this archive. Try an example ASIN.")
+        raise HTTPException(404, f"Historical reviews are unavailable for ASIN {product.product_id}. Search the supported Amazon.com catalog.")
     records, title, archive = match
     return save_analysis(
         request, owner, records, archive=archive, source="Historical Amazon archive",

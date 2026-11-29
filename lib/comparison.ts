@@ -109,7 +109,7 @@ export function comparisonUrl(raw: string, snapshot: boolean, local: boolean): {
   const parsed = new URL(url);
   const host = parsed.hostname.replace(/^www\./, "");
   if (/^amazon\.(?:in|com|co\.uk|ca|com\.au|de|fr|it|es|co\.jp)$/.test(host)) {
-    const asin = parsed.pathname.match(/^\/(?:[A-Za-z0-9._%~-]+\/)?(?:dp|gp\/product|product-reviews)\/([A-Za-z0-9]{10})(?:\/[^/]+)*\/?$/)?.[1];
+    const asin = parsed.pathname.match(/^\/(?:[A-Za-z0-9._%~-]+\/)?(?:dp|gp\/product|gp\/aw\/d|product-reviews)\/([A-Za-z0-9]{10})(?:\/[^/]+)*\/?$/)?.[1];
     if (!asin) throw new Error("Use an Amazon product URL containing /dp/ and a 10-character ASIN.");
     const key = `${host}:${asin.toUpperCase()}`;
     if (snapshot) return { input: { kind: "url", url }, key };

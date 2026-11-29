@@ -289,3 +289,63 @@ The release moves the frontend to Next.js 16.4.6 and React 19.3.1 and updates au
 FastAPI RSS measured about 191 MiB at rest before the first translation and about 932–945 MiB after loading and using the local model, from observed samples of the same worker. The earlier fixture measured approximately 1,170 MiB peak RSS. The difference reflects the lazily loaded quantized translator, vocabulary, and its native runtime. One long-running API worker avoids a separate copy per process. Docker reserves 3 GiB for the API as deployment headroom and keeps database memory separate. The tests on this machine used an isolated loopback MongoDB 4.4.29 instance. The public deployment requires a supported MongoDB, HTTPS, and confirmation of the deployment team's data access policy.
 
 Live Amazon India and Flipkart acquisition still needs an authorized provider source. The archive workflow and synthetic adapter regression tests are separately identified throughout the release documentation.
+
+## Indexed Amazon.com archive and catalog
+
+The pinned March 2026 Hollenbeck ZIP contains 381,734 CSV rows and 3,389 syntactically valid ASINs. After validating row identity, exact Amazon.com marketplace and ASIN evidence, original text, individual stars and posting date, and deduplicating accepted review IDs per ASIN, 3,388 products have 381,726 usable reviews. There are 381,726 distinct accepted review IDs across the archive. The index has 1,639 products with enough reviews for the full 50-review input sample. The model may assess fewer than 50 where language processing excludes rows.
+
+A checksum-verified scan builds one index per FastAPI process. Catalog browsing reads metadata while lookup decompresses only the requested ASIN's latest sample. No decompressed corpus or index is written to disk. The catalog and analysis routes require an authenticated loopback deployment. Catalog selection and pasted URL variants resolve exact Amazon.com ASINs. Unknown ASINs return HTTP 404 without creating a history entry or asking a live provider. The dashboard, reports and comparison retain historical provenance and aggregate-only treatment. The archive reflects the authors' research sampling and may contain training overlaps. Its ASINs represent archived listings, whose current availability has not been verified.
+
+### Other archives checked
+
+- Amazon Reviews'23 documents original text, stars, posting time, exact variant ASIN and parent ASIN. The reviewed release pages did not establish applicable content reuse terms or row-level marketplace provenance for this implementation. No records were imported or relabelled as Amazon India. [Publisher documentation](https://amazon-reviews-2023.github.io/) · [Dataset card](https://huggingface.co/datasets/McAuley-Lab/Amazon-Reviews-2023)
+- The Amazon US Reviews mirror describes individual bodies, stars and product IDs and reproduces an academic-only license with republication restrictions. The original AWS license object and Beauty archive object returned HTTP 403 in this environment. No source file was imported. [Mirror and license information](https://huggingface.co/datasets/polinaeterna/amazon_us_reviews)
+- CrawlFeeds lists 350 Flipkart records collected in February 2022 and includes product URLs, review descriptions and dates. Its published fields show listing average and star-distribution counts without a clearly documented star rating for each review. Applicable upstream reuse rights were also not established. No data was imported. [Publisher field list](https://crawlfeeds.com/datasets/flipkart-free-reviews-dataset)
+
+### Timings and browser evidence
+
+In the release Python container, the previous code's single-ASIN scan took 16.427 seconds. The indexed code took 60.585 seconds to verify and build the complete index during concurrent verification. Its 40 warm lookups had a 5.190 ms median and 10.112 ms maximum. The recorded build peak was 157.6 MiB RSS for the standalone index benchmark, with 14.67 MiB of packed samples in memory. The new and old lookups produced an identical Revlon sample. Accepted review posting dates span 2000-06-12 to 2021-01-19. Posting dates describe the records and differ from the author's reported collection period.
+
+Signed-in Chrome on desktop and at 375 px processed ten distinct product URLs. The test selected and copied links from the catalog, searched by name, ASIN and full URL, paginated, and submitted canonical, slugged, mobile, and review-page URL variants with tracking parameters. Both viewports opened saved history results and downloaded aggregate PDF and CSV. An unknown ASIN returned HTTP 404, retained the entered URL, and created no saved analysis. No browser request contacted a live provider. The cutoff was 49 throughout.
+
+Warm submit-to-dashboard timing ranged from 0.772 to 2.553 seconds, with a 0.925-second median. This includes backend analysis, persistence and rendering.
+
+| Amazon.com product URL | Usable archived reviews | Input sample assessed in Chrome |
+| --- | ---: | --- |
+| [B01LSUQSB0](https://www.amazon.com/dp/B01LSUQSB0) | 2,251 | 48/50, desktop |
+| [B076F5P28T](https://www.amazon.com/dp/B076F5P28T) | 2,095 | 50/50, desktop |
+| [B07B7K7N3P](https://www.amazon.com/dp/B07B7K7N3P) | 1,924 | 49/50, desktop |
+| [B01H3MTVE8](https://www.amazon.com/dp/B01H3MTVE8) | 1,698 | 49/50, desktop |
+| [B07L4Q8913](https://www.amazon.com/dp/B07L4Q8913) | 1,697 | 48/50, desktop |
+| [B0725C3RJX](https://www.amazon.com/dp/B0725C3RJX) | 1,696 | 50/50, mobile |
+| [B0062IWQVU](https://www.amazon.com/dp/B0062IWQVU) | 1,346 | 48/50, mobile |
+| [B07S7DVT33](https://www.amazon.com/dp/B07S7DVT33) | 1,274 | 48/50, mobile |
+| [B071S3311M](https://www.amazon.com/dp/B071S3311M) | 1,248 | 50 available for lookup |
+| [B014SG66UO](https://www.amazon.com/dp/B014SG66UO) | 1,213 | 49/50, mobile |
+| [B083P1HY43](https://www.amazon.com/dp/B083P1HY43) | 1,213 | 49/50, mobile |
+| [B07Q34ZKLF](https://www.amazon.com/dp/B07Q34ZKLF) | 1,199 | 50 available for lookup |
+| [B001JU81ZG](https://www.amazon.com/dp/B001JU81ZG) | 1,192 | 50 available for lookup |
+| [B000BABW5Q](https://www.amazon.com/dp/B000BABW5Q) | 1,175 | 50 available for lookup |
+| [B0027LSEPS](https://www.amazon.com/dp/B0027LSEPS) | 1,160 | 50 available for lookup |
+| [B0836WQLWR](https://www.amazon.com/dp/B0836WQLWR) | 1,137 | 50 available for lookup |
+| [B01M7MDK5S](https://www.amazon.com/dp/B01M7MDK5S) | 1,132 | 50 available for lookup |
+| [B006CR9KGA](https://www.amazon.com/dp/B006CR9KGA) | 1,129 | 50 available for lookup |
+| [B07D11946L](https://www.amazon.com/dp/B07D11946L) | 1,126 | 50 available for lookup |
+| [B00PX5HGPE](https://www.amazon.com/dp/B00PX5HGPE) | 1,124 | 50 available for lookup |
+| [B01I76ELYO](https://www.amazon.com/dp/B01I76ELYO) | 1,096 | 50 available for lookup |
+| [B07WWG151L](https://www.amazon.com/dp/B07WWG151L) | 1,095 | 50 available for lookup |
+| [B083PRCZDM](https://www.amazon.com/dp/B083PRCZDM) | 1,077 | 50 available for lookup |
+| [B07MDPL3L3](https://www.amazon.com/dp/B07MDPL3L3) | 1,067 | 50 available for lookup |
+| [B000KI111Y](https://www.amazon.com/dp/B000KI111Y) | 1,060 | 50 available for lookup |
+| [B001RPL902](https://www.amazon.com/dp/B001RPL902) | 1,025 | 50 available for lookup |
+| [B00MUK6M82](https://www.amazon.com/dp/B00MUK6M82) | 1,014 | 50 available for lookup |
+| [B000058TJ3](https://www.amazon.com/dp/B000058TJ3) | 985 | 50 available for lookup |
+| [B07BDMGMLY](https://www.amazon.com/dp/B07BDMGMLY) | 981 | 50 available for lookup |
+| [B07V2YBQN1](https://www.amazon.com/dp/B07V2YBQN1) | 972 | 50 available for lookup |
+
+### Regression results
+
+- `REVIEWTRUST_TEST_MONGO_URI=… REVIEWTRUST_TEST_INDIC=1 python -m unittest discover -s backend/tests -v` passed all 51 tests in an isolated rerun using MongoDB 4.4.29. An earlier run alongside the benchmark and Chrome hit the existing 55-second local translation timeout. The isolated run passed the real IndicTrans2 test with the unchanged model and timeout.
+- `npm run typecheck`, `npm run build`, all 11 route smoke checks, 9 prototype engine cases, consistency assertions and 10 controlled cases passed.
+- `scripts/testArchiveCatalogBrowser.mjs` and `scripts/testComparisonBrowser.mjs` passed in desktop and mobile Chrome. The browser-test database contained zero marketplace jobs or budget reservations.
+- Both fitted model SHA-256 fingerprints and the reproduced screening evaluation matched. The configured-value scan covered 119 Git candidate files and 32 browser JavaScript files with zero matches. The corpus, model artifacts, generated dependencies and local environment remain ignored. No paid services were called.
