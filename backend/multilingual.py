@@ -1,6 +1,7 @@
 """Prepare English inputs for the existing screening pipeline."""
 
 import hashlib
+import logging
 import os
 import re
 import threading
@@ -17,10 +18,12 @@ from .indic_translation import VERSION, load_model, model_path
 from .languages import DETECTOR, FLORES, detect, roman_to_devanagari
 from .pipeline import analyze
 
+LOGGER = logging.getLogger(__name__)
 MAX_TRANSLATIONS = 64
 MAX_TEXT = 1200
 LOCAL_BATCH = 8
 LOCAL_TIMEOUT = 55
+MAX_LOCAL_QUEUE = 4
 MAX_REMOTE = 16
 REMOTE_BATCH = 8
 PRIVATE_SOURCES = {"Manual entry", "CSV upload"}
@@ -38,6 +41,7 @@ NEGATORS = {
 
 _local_pool = ThreadPoolExecutor(max_workers=1)
 _local_slot = threading.BoundedSemaphore()
+_local_queue = threading.BoundedSemaphore(MAX_LOCAL_QUEUE)
 _guard = threading.Lock()
 _cache = OrderedDict()
 
@@ -95,33 +99,93 @@ def valid_translation(code, original, translated):
     return not any(word in source for word in NEGATORS[code]) or bool(EN_NEGATIVE.search(translated.replace("’", "'")))
 
 
-def local_translate(batch):
+def warmup_local_translator(*, timeout=120):
+    """Load and run one minimal inference so cold model setup stays off user deadlines."""
     path = model_path()
-    if not (path / "model.bin").is_file() or not _local_slot.acquire(timeout=1):
-        return {}
-    completed = {}
-    completed_lock = threading.Lock()
+    if not (path / "model.bin").is_file() or not _local_slot.acquire(timeout=timeout):
+        return False
+    warmed = threading.Event()
+    cancelled = threading.Event()
+    deadline = monotonic() + timeout
 
     def run():
         try:
+            if cancelled.is_set() or monotonic() >= deadline:
+                return
             model = load_model(path)
-            total = monotonic()
-            keys = list(batch)
-            for start in range(0, len(keys), LOCAL_BATCH):
-                if monotonic() - total >= LOCAL_TIMEOUT - 3:
-                    break
-                output = model.translate({key: batch[key] for key in keys[start:start + LOCAL_BATCH]})
-                with completed_lock:
-                    completed.update(output)
+            if cancelled.is_set() or monotonic() >= deadline:
+                return
+            model.translate({0: ("hi", "नमस्ते")})
+            warmed.set()
         finally:
             _local_slot.release()
-    task = _local_pool.submit(run)
+
     try:
-        task.result(timeout=LOCAL_TIMEOUT)
-    except (TimeoutError, OSError, ValueError, RuntimeError, ImportError):
-        pass
-    with completed_lock:
-        return dict(completed)
+        task = _local_pool.submit(run)
+    except Exception:
+        _local_slot.release()
+        return False
+    try:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            cancelled.set()
+        else:
+            task.result(timeout=remaining)
+    except Exception as error:
+        cancelled.set()
+        LOGGER.warning("IndicTrans2 warmup did not complete (%s).", type(error).__name__)
+    return warmed.is_set()
+
+
+def local_translate(batch):
+    path = model_path()
+    if not batch or not (path / "model.bin").is_file() or not _local_queue.acquire(blocking=False):
+        return {}
+    try:
+        timeout = LOCAL_TIMEOUT
+        deadline = monotonic() + timeout
+        if not _local_slot.acquire(timeout=max(0.0, timeout)):
+            return {}
+        completed = {}
+        completed_lock = threading.Lock()
+        cancelled = threading.Event()
+        margin = min(3.0, timeout * 0.1)
+
+        def run():
+            try:
+                if cancelled.is_set() or monotonic() >= deadline - margin:
+                    return
+                model = load_model(path)
+                keys = list(batch)
+                for start in range(0, len(keys), LOCAL_BATCH):
+                    if cancelled.is_set() or monotonic() >= deadline - margin:
+                        break
+                    output = model.translate({key: batch[key] for key in keys[start:start + LOCAL_BATCH]})
+                    with completed_lock:
+                        completed.update(output)
+            finally:
+                _local_slot.release()
+
+        try:
+            task = _local_pool.submit(run)
+        except Exception:
+            _local_slot.release()
+            return {}
+        try:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                cancelled.set()
+            else:
+                task.result(timeout=remaining)
+        except TimeoutError:
+            cancelled.set()
+        except Exception as error:
+            cancelled.set()
+            LOGGER.warning("Local translation failed (%s).", type(error).__name__)
+        with completed_lock:
+            return dict(completed)
+    finally:
+        _local_queue.release()
 
 
 class TranslatedItem(ai.Selection):
@@ -150,6 +214,9 @@ def remote_translate(batch):
                 timeout=22, output_limit=2600,
             )
         except HTTPException:
+            break
+        except Exception as error:
+            LOGGER.warning("External translation failed (%s).", type(error).__name__)
             break
         found = {entry.id: entry.text for entry in output.reviews}
         if len(found) == len(output.reviews) and set(found) == set(selected):

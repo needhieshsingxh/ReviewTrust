@@ -10,7 +10,7 @@ from pymongo import MongoClient
 
 from backend import ai
 from backend.main import app
-from backend.tests.auth_support import ORIGIN, register
+from backend.tests.auth_support import ORIGIN, ensure_test_bundle, register
 
 MONGO = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
 MANUAL = "/api/analyze/manual"
@@ -78,7 +78,7 @@ class SummaryApiTests(unittest.TestCase):
                    "mode": "aggregates", "overall": "Test summary", "considerations": []}
         with MongoClient(MONGO) as mongo, patch.dict(os.environ, settings):
             try:
-                with TestClient(app) as client:
+                with TestClient(app) as client, ensure_test_bundle(app):
                     _, owner = register(client, "SummaryOwner")
                     _, outsider = register(client, "SummaryOutsider")
                     products = []

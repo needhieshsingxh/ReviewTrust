@@ -1,6 +1,7 @@
 """Account identity, opaque sessions and the proof-of-possession legacy claim."""
 
 import hashlib
+import ipaddress
 import os
 import re
 import secrets
@@ -32,6 +33,8 @@ class Settings:
     session_seconds: int
     google_client_id: str = ""
     google_client_secret: str = field(default="", repr=False)
+    trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    client_ip_header: str = "x-forwarded-for"
 
     @classmethod
     def from_env(cls):
@@ -44,8 +47,17 @@ class Settings:
         lifetime = int(os.environ.get("REVIEWTRUST_SESSION_HOURS", "168"))
         if not 1 <= lifetime <= 720:
             raise ValueError("REVIEWTRUST_SESSION_HOURS must be between 1 and 720.")
-        return cls(origin, lifetime * 3600, os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
-                   os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip())
+        proxies = []
+        for entry in os.environ.get("REVIEWTRUST_TRUSTED_PROXIES", "").split(","):
+            if text := entry.strip():
+                proxies.append(ipaddress.ip_network(text, strict=False))
+        header = os.environ.get("REVIEWTRUST_CLIENT_IP_HEADER", "x-forwarded-for").strip().lower() or "x-forwarded-for"
+        if header not in {"x-forwarded-for", "x-real-ip"}:
+            raise ValueError("REVIEWTRUST_CLIENT_IP_HEADER must be x-forwarded-for or x-real-ip.")
+        return cls(
+            origin, lifetime * 3600, os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
+            os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip(), tuple(proxies), header,
+        )
 
     @property
     def secure(self):
@@ -92,12 +104,59 @@ def require_origin(request: Request):
         raise HTTPException(403, "Open ReviewTrust at its configured address before submitting this request.")
 
 
-def rate_limit(request, action, *, email=None, limit=60, account_limit=10):
+def _parse_ip(raw):
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(address, networks):
+    return any(address in network for network in networks)
+
+
+def client_peer(request):
+    """Return the client peer address, honoring forwarding headers only from trusted proxies."""
+    direct = request.client.host if request.client else "unknown"
+    settings = getattr(request.app.state, "auth", None)
+    trusted = getattr(settings, "trusted_proxies", ()) if settings else ()
+    if not trusted:
+        return direct, False
+    direct_ip = _parse_ip(direct)
+    if direct_ip is None or not _is_trusted_proxy(direct_ip, trusted):
+        return direct, False
+    header = getattr(settings, "client_ip_header", "x-forwarded-for")
+    if header == "x-real-ip":
+        candidate = _parse_ip(request.headers.get("x-real-ip", ""))
+        if candidate is not None and not _is_trusted_proxy(candidate, trusted):
+            return str(candidate), True
+        return direct, False
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if not forwarded:
+        return direct, False
+    parts = [part.strip() for part in forwarded.split(",") if part.strip()]
+    for part in reversed(parts):
+        candidate = _parse_ip(part)
+        if candidate is None:
+            return direct, False
+        if not _is_trusted_proxy(candidate, trusted):
+            return str(candidate), True
+    return direct, False
+
+
+def rate_limit(request, action, *, email=None, limit=60, account_limit=10, per_account_only=False):
     instant = now()
     slot = int(instant.timestamp()) // WINDOW_SECONDS
     until = datetime.fromtimestamp((slot + 1) * WINDOW_SECONDS, timezone.utc)
-    peer = request.client.host if request.client else "unknown"
-    keys = [("peer", peer, limit)]
+    peer, _ = client_peer(request)
+    keys = []
+    if not per_account_only or email is None:
+        keys.append(("peer", peer, limit))
     if email is not None:
         keys.append(("email", email, account_limit))
     for dimension, value, allowance in keys:
@@ -252,7 +311,7 @@ def logout(request: Request):
 
 @router.post("/claim-browser-history")
 def claim_legacy(request: Request, body: LegacyInput, owner: Owner):
-    rate_limit(request, "claim", email=owner, limit=60, account_limit=10)
+    rate_limit(request, "claim", email=owner, limit=60, account_limit=10, per_account_only=True)
     db = db_for(request)
     legacy = digest(body.token)
     claim = db.legacy_claims.find_one({"_id": legacy})

@@ -37,7 +37,13 @@ function AccountAnalyses({ children, userId }: { children: ReactNode; userId?: s
   const [error, setError] = useState<string | null>(null);
   const [retrievalProgress, setAnalysisProgress] = useState<AnalysisProgress | null>(null);
   const restoration = useRef<AbortController | null>(null);
+  const submission = useRef<AbortController | null>(null);
+  const submissionToken = useRef(0);
   const submitting = useRef(false);
+
+  useEffect(() => () => {
+    submission.current?.abort();
+  }, []);
 
   const activate = useCallback((result: AnalysisResult) => {
     if (!mounted.current) return;
@@ -78,18 +84,25 @@ function AccountAnalyses({ children, userId }: { children: ReactNode; userId?: s
   const startAnalysis = useCallback((input: AnalysisInput) => {
     if (submitting.current) return;
     restoration.current?.abort();
+    const controller = new AbortController();
+    submission.current = controller;
+    const token = ++submissionToken.current;
     submitting.current = true;
     setError(null);
     setStatus("submitting");
     setAnalysisProgress(null);
     void submitAnalysis(input, (progress) => {
-      if (mounted.current) setAnalysisProgress(progress);
-    }).then(activate).catch((failure) => {
-      if (!mounted.current) return;
+      if (mounted.current && submissionToken.current === token) setAnalysisProgress(progress);
+    }, controller.signal).then((result) => {
+      if (!mounted.current || submissionToken.current !== token) return;
+      activate(result);
+    }).catch((failure) => {
+      if (!mounted.current || submissionToken.current !== token || controller.signal.aborted) return;
       setError(errorMessage(failure));
       setStatus("error");
     }).finally(() => {
-      submitting.current = false;
+      if (submission.current === controller) submission.current = null;
+      if (submissionToken.current === token) submitting.current = false;
     });
   }, [activate]);
 
@@ -104,6 +117,13 @@ function AccountAnalyses({ children, userId }: { children: ReactNode; userId?: s
   const forgetAnalysis = useCallback((target: "all" | string[]) => {
     if (target !== "all" && (!analysisResult?.id || !target.includes(analysisResult.id))) return;
     restoration.current?.abort();
+    if (target === "all") {
+      submissionToken.current += 1;
+      submission.current?.abort();
+      submission.current = null;
+      submitting.current = false;
+      setAnalysisProgress(null);
+    }
     if (storageKey) {
       try { sessionStorage.removeItem(storageKey); } catch { /* Browser storage is optional. */ }
     }

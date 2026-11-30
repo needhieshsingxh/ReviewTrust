@@ -60,7 +60,7 @@ def create_summary(request, owner, items):
     try:
         if not analyses_exist(request, owner, ids):
             raise HTTPException(404, "At least one analysis was deleted.")
-        rate_limit(request, "ai-summary", email=owner, limit=20, account_limit=5)
+        rate_limit(request, "ai-summary", email=owner, limit=20, account_limit=5, per_account_only=True)
         generated = (review_summary(items[0], state["mode"]) if len(items) == 1
                      else pair_summary(*sorted(items, key=lambda item: item["id"])))
         if not analyses_exist(request, owner, ids):

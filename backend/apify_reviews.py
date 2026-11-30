@@ -221,7 +221,7 @@ class ApifyClient:
                     raise AcquisitionError(502, "The configured Apify Actor, task or output is unavailable.")
                 if not response.is_success:
                     raise AcquisitionError(502, "Apify could not complete the review request.",
-                                           uncertain=submitting and code >= 500)
+                                           uncertain=submitting and (code == 409 or code >= 500))
                 data = bytearray()
                 for chunk in response.iter_bytes():
                     if len(data) + len(chunk) > self.response_limit:
@@ -284,7 +284,7 @@ class ApifyClient:
         rows, provenance = self.review_output(run, run_id, plan, settings, cost, completed=True)
         return rows, {**provenance, "acquisitionMode": "completed-run", "providerFinishedAt": finished_at}
 
-    def collect(self, plan, settings, update):
+    def collect(self, plan, settings, update, *, on_paid_start=None, on_run=None):
         options = {
             "timeout": settings.run_timeout,
             "maxTotalChargeUsd": format(Decimal(settings.actor_charge_limit) / MICRO_USD, "f"),
@@ -294,6 +294,8 @@ class ApifyClient:
             options["build"] = plan.build
             options["forcePermissionLevel"] = "LIMITED_PERMISSIONS"
         update("starting")
+        if on_paid_start is not None:
+            on_paid_start()
         # A timeout can happen after Apify accepts a POST. Never repeat the start request automatically.
         response = self.request("POST", plan.endpoint, params=options, json=plan.actor_input)
         try:
@@ -301,20 +303,25 @@ class ApifyClient:
             run_id = provider_id(run.get("id"))
         except AcquisitionError as error:
             raise AcquisitionError(error.status, error.detail, uncertain=True) from error
+        if on_run is not None:
+            on_run(run)
         deadline = time.monotonic() + settings.run_timeout + 15
         try:
             while run.get("status") in RUNNING:
                 update("running", providerStatus=run["status"], providerRunId=run_id)
                 if time.monotonic() >= deadline:
-                    raise AcquisitionError(504, "The provider exceeded the allowed retrieval time.")
+                    raise AcquisitionError(504, "The provider exceeded the allowed retrieval time.", uncertain=True)
                 time.sleep(2)
                 run = self.get_run(self.request("GET", f"actor-runs/{run_id}"))
-        except AcquisitionError:
+        except BaseException as error:
             # A known unfinished run can be cancelled without starting any additional work.
-            try:
-                self.request("POST", f"actor-runs/{run_id}/abort")
-            except AcquisitionError:
-                LOGGER.warning("Could not confirm Apify run abort.")
+            if isinstance(error, AcquisitionError) or type(error).__name__ == "JobCancelled":
+                try:
+                    self.request("POST", f"actor-runs/{run_id}/abort")
+                except AcquisitionError:
+                    LOGGER.warning("Could not confirm Apify run abort.")
+            if isinstance(error, AcquisitionError):
+                raise AcquisitionError(error.status, error.detail, uncertain=True) from error
             raise
         status = run.get("status")
         cost = number(run.get("usageTotalUsd"), 0, 1000)
@@ -322,39 +329,44 @@ class ApifyClient:
         if status in {"FAILED", "ABORTED", "TIMED-OUT", "SUCCEEDED"}:
             update("retrieving", providerStatus=status, **progress)
         if status in {"TIMED-OUT", "TIMING-OUT"}:
-            raise AcquisitionError(504, "The Apify Actor exceeded the retrieval time limit.")
+            raise AcquisitionError(504, "The Apify Actor exceeded the retrieval time limit.", uncertain=True)
         if status != "SUCCEEDED":
             raise AcquisitionError(502, "The Apify Actor ended without a successful review result.")
         if settings.local_pilot and (cost is None or cost > settings.actor_charge_limit / MICRO_USD):
             raise AcquisitionError(502, "Apify did not confirm a run cost within the pilot's Actor cap. "
-                                   "No output was fetched.")
+                                   "No output was fetched.", uncertain=True)
         return self.review_output(run, run_id, plan, settings, cost)
 
     def review_output(self, run, run_id, plan, settings, cost, *, completed=False):
-        store = provider_id(run.get("defaultKeyValueStoreId"))
-        summary = self.request("GET", f"key-value-stores/{store}/records/OUTPUT_SUMMARY")
-        if not isinstance(summary, dict):
-            raise AcquisitionError(502, "The Apify Actor did not supply a review summary.")
-        count = pilot_review_count(summary, 50 if completed else plan.limit) if settings.local_pilot else production_review_count(summary)
-        dataset = provider_id(run.get("defaultDatasetId"))
-        if completed:
-            metadata = self.get_run(self.request("GET", f"datasets/{dataset}"))
-            if (metadata.get("id") != dataset or metadata.get("actRunId") != run_id
-                    or metadata.get("actId") != run.get("actId")
-                    or nonnegative_int(metadata.get("cleanItemCount")) != count):
-                raise AcquisitionError(502, "The completed Apify dataset does not match its run or reported count.")
-        params = {"clean": "true", "limit": plan.limit}
-        if settings.local_pilot:
-            params["fields"] = PILOT_DATASET_FIELDS
-        rows = self.request("GET", f"datasets/{dataset}/items", params=params)
-        if not isinstance(rows, list):
-            raise AcquisitionError(502, "The Apify review dataset returned an unexpected format.")
-        if len(rows) != min(count, plan.limit):
-            raise AcquisitionError(502, "Apify's dataset rows do not match its reported count.")
-        if settings.local_pilot and not completed and any(
-            not isinstance(row, dict) or row.get("reviewerIdentityRedacted") is not True for row in rows
-        ):
-            raise AcquisitionError(502, "Apify did not confirm reviewer identity redaction for every row.")
+        try:
+            store = provider_id(run.get("defaultKeyValueStoreId"))
+            summary = self.request("GET", f"key-value-stores/{store}/records/OUTPUT_SUMMARY")
+            if not isinstance(summary, dict):
+                raise AcquisitionError(502, "The Apify Actor did not supply a review summary.")
+            count = pilot_review_count(summary, 50 if completed else plan.limit) if settings.local_pilot else production_review_count(summary)
+            dataset = provider_id(run.get("defaultDatasetId"))
+            if completed:
+                metadata = self.get_run(self.request("GET", f"datasets/{dataset}"))
+                if (metadata.get("id") != dataset or metadata.get("actRunId") != run_id
+                        or metadata.get("actId") != run.get("actId")
+                        or nonnegative_int(metadata.get("cleanItemCount")) != count):
+                    raise AcquisitionError(502, "The completed Apify dataset does not match its run or reported count.")
+            params = {"clean": "true", "limit": plan.limit}
+            if settings.local_pilot:
+                params["fields"] = PILOT_DATASET_FIELDS
+            rows = self.request("GET", f"datasets/{dataset}/items", params=params)
+            if not isinstance(rows, list):
+                raise AcquisitionError(502, "The Apify review dataset returned an unexpected format.")
+            if len(rows) != min(count, plan.limit):
+                raise AcquisitionError(502, "Apify's dataset rows do not match its reported count.")
+            if settings.local_pilot and not completed and any(
+                not isinstance(row, dict) or row.get("reviewerIdentityRedacted") is not True for row in rows
+            ):
+                raise AcquisitionError(502, "Apify did not confirm reviewer identity redaction for every row.")
+        except AcquisitionError as error:
+            if not completed and error.status != 404:
+                raise AcquisitionError(error.status, error.detail, uncertain=True) from error
+            raise
         build = optional_text(run.get("buildNumber"), 40) or plan.build
         provenance = {
             "runId": run_id, "providerCostUsd": cost,

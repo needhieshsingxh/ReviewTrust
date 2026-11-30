@@ -22,7 +22,7 @@ EXAMPLE = "https://www.amazon.com/Revlon/dp/B01LSUQSB0/ref=demo?tag=tracking"
 ABSENT = "https://www.amazon.com/dp/ZZZZZZZZZZ"
 
 
-@unittest.skipUnless(ARCHIVE.is_file(), "Install the pinned Amazon research ZIP.")
+@unittest.skipUnless(ARCHIVE.is_file(), "Asset-dependent local test: install the pinned Amazon research ZIP.")
 class ArchiveLookupTests(unittest.TestCase):
     def test_real_asin_sample_and_coverage(self):
         product = normalize_marketplace_url(EXAMPLE)
@@ -67,7 +67,7 @@ class ArchiveLookupTests(unittest.TestCase):
             self.assertIsNone(lookup(normalize_marketplace_url(india)))
 
 
-@unittest.skipUnless(MONGO_URI and ARCHIVE.is_file(), "Install the archive and set REVIEWTRUST_TEST_MONGO_URI.")
+@unittest.skipUnless(MONGO_URI and ARCHIVE.is_file(), "Asset-dependent local test: install the archive and set REVIEWTRUST_TEST_MONGO_URI.")
 class ArchiveApiTests(unittest.TestCase):
     def test_real_archive_inference_history_and_exports(self):
         name = "reviewtrust_test_archive_" + uuid4().hex

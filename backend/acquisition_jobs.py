@@ -6,17 +6,24 @@ import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from .apify_reviews import (
     AcquisitionError, ApifyClient, MAX_RESPONSE_BYTES, PILOT_OUTPUT_ALLOWANCE, PILOT_RESPONSE_BYTES,
-    normalize_reviews, require_pilot_source,
+    nonnegative_int, normalize_reviews, number, require_pilot_source,
 )
 from .enrichednow_reviews import EnrichedClient, normalize_records
 from .multilingual import analyze_multilingual
 from .schemas import Review, prepare_reviews
 
 LOGGER = logging.getLogger(__name__)
+RECONCILIATION_FIELDS = (
+    "providerRunId", "providerStatus", "providerCostUsd", "providerUnits", "providerReason", "retrievedCount",
+)
+
+
+class JobCancelled(Exception):
+    """Raised when an active marketplace job is cancelled or its history is cleared."""
 
 
 def stores(collection):
@@ -86,30 +93,111 @@ def cached_reviews(collection, owner, product, plan, settings):
     return reviews, previous["productName"], provenance
 
 
-def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *, provider_name="Apify"):
+def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *, provider_name="Apify",
+                        start_epoch=None):
     collection = state.collection
+    db = collection.database
     jobs, ledger = stores(collection)
-
-    def update(stage, *, retain_lock=False, **data):
-        changes = {"$set": {"stage": stage, **data}}
-        if stage in {"complete", "failed"} and not retain_lock:
-            changes["$unset"] = {"active": ""}
-        jobs.update_one({"_id": job_id, "owner": owner}, changes)
-
+    reconciliation = {}
     provider = None
     paid_started = False
     source_reviews = {}
+
+    def record_fields(data):
+        for key in RECONCILIATION_FIELDS:
+            if key in data and data[key] is not None:
+                reconciliation[key] = data[key]
+
+    def is_cancelled():
+        job = jobs.find_one({"_id": job_id, "owner": owner}, {"cancelled": 1})
+        if job and job.get("cancelled"):
+            return True
+        if db.cancelled_analyses.find_one({"_id": f"{owner}:{job_id}"}, {"_id": 1}):
+            return True
+        if start_epoch is not None:
+            history_state = db.history_state.find_one({"_id": owner}, {"epoch": 1})
+            if (history_state["epoch"] if history_state else 0) != start_epoch:
+                return True
+        return False
+
+    def update(stage, *, retain_lock=False, check_cancel=True, **data):
+        record_fields(data)
+        if check_cancel and stage not in {"complete", "failed", "cancelled"} and is_cancelled():
+            raise JobCancelled()
+        changes = {"$set": {"stage": stage, **data}}
+        if stage in {"complete", "failed", "cancelled"} and not retain_lock:
+            changes["$unset"] = {"active": ""}
+        jobs.update_one({"_id": job_id, "owner": owner}, changes)
+
+    def mark_paid_started():
+        nonlocal paid_started
+        paid_started = True
+        try:
+            jobs.update_one({"_id": job_id, "owner": owner}, {"$set": {"paidStarted": True}})
+        except PyMongoError:
+            pass
+
+    def record_apify_run(run):
+        info = {"providerRunId": run.get("id"), "providerStatus": run.get("status")}
+        cost = number(run.get("usageTotalUsd"), 0, 1000)
+        if cost is not None:
+            info["providerCostUsd"] = cost
+        info = {key: value for key, value in info.items() if value is not None}
+        record_fields(info)
+        if info:
+            try:
+                jobs.update_one({"_id": job_id, "owner": owner}, {"$set": info})
+            except PyMongoError:
+                pass
+
+    def record_enriched_run(run):
+        info = {"providerRunId": run.get("id"), "providerStatus": run.get("status")}
+        units = nonnegative_int(run.get("units"))
+        if units is not None:
+            info["providerUnits"] = units
+        info = {key: value for key, value in info.items() if value is not None}
+        record_fields(info)
+        if info:
+            try:
+                jobs.update_one({"_id": job_id, "owner": owner}, {"$set": info})
+            except PyMongoError:
+                pass
+
+    def persist_terminal(stage, *, retain_lock, detail, error_status, reconciliation_required=False):
+        payload = {**reconciliation, "detail": detail, "errorStatus": error_status, "paidStarted": paid_started}
+        if reconciliation_required:
+            payload["reconciliationRequired"] = True
+        try:
+            update(stage, retain_lock=retain_lock, check_cancel=False, **payload)
+        except PyMongoError as db_error:
+            LOGGER.error("Could not persist marketplace job status (%s).", type(db_error).__name__)
+            try:
+                fallback = {"$set": {"stage": stage, **payload}}
+                if not retain_lock:
+                    fallback["$unset"] = {"active": ""}
+                jobs.update_one({"_id": job_id, "owner": owner}, fallback)
+            except PyMongoError:
+                LOGGER.error("Fallback marketplace status write failed.")
+
     try:
+        if is_cancelled():
+            raise JobCancelled()
         if cached is not None:
             records, title, provenance = cached
             update("cached", retrievedCount=len(records))
         elif provider_name == "EnrichedNow":
             provider = EnrichedClient(settings.token)
-            paid_started = True
-            rows, run = provider.collect(plan, settings, update, job_id)
-            records, title, listing, source_reviews = normalize_records(
-                rows, product, plan.limit, run["providerFinishedAt"],
+            rows, run = provider.collect(
+                plan, settings, update, job_id, on_paid_start=mark_paid_started, on_run=record_enriched_run,
             )
+            try:
+                records, title, listing, source_reviews = normalize_records(
+                    rows, product, plan.limit, run["providerFinishedAt"],
+                )
+            except AcquisitionError as error:
+                if paid_started and error.status != 404:
+                    raise AcquisitionError(error.status, error.detail, uncertain=True) from error
+                raise
             provenance = {
                 **run, **listing, "provider": provider_name, "sourceName": plan.reference,
                 "productUrl": product.url, "reviewLimit": plan.limit, "providerRows": len(rows),
@@ -120,15 +208,25 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *
             provider = ApifyClient(settings.token, response_limit=response_limit)
             if settings.completed_run_id:
                 require_pilot_source(settings)
+                if is_cancelled():
+                    raise JobCancelled()
                 reserve_budget(ledger, settings, apify_read_only=True)
                 rows, run = provider.collect_completed(plan, settings, product, update)
             else:
                 if settings.local_pilot:
                     provider.preflight_pilot(settings)
+                    if is_cancelled():
+                        raise JobCancelled()
                     reserve_budget(ledger, settings)
-                paid_started = True
-                rows, run = provider.collect(plan, settings, update)
-            records, title, listing = normalize_reviews(rows, product, plan.limit, redact_reviewers=settings.local_pilot)
+                rows, run = provider.collect(
+                    plan, settings, update, on_paid_start=mark_paid_started, on_run=record_apify_run,
+                )
+            try:
+                records, title, listing = normalize_reviews(rows, product, plan.limit, redact_reviewers=settings.local_pilot)
+            except AcquisitionError as error:
+                if paid_started and error.status != 404:
+                    raise AcquisitionError(error.status, error.detail, uncertain=True) from error
+                raise
             provenance = {
                 **run, **listing,
                 "provider": "Apify", "sourceName": plan.reference,
@@ -158,26 +256,48 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *
                 review["sourceReview"] = source_reviews[review["review_id"]]
         result.update(id=job_id, reviewAcquisition=provenance)
         update("saving")
+        if is_cancelled():
+            raise JobCancelled()
         collection.insert_one({"_id": job_id, "owner": owner, **result})
-        update("complete", analysisId=job_id)
+        if is_cancelled():
+            collection.delete_one({"_id": job_id, "owner": owner})
+            db.ai_summaries.delete_many({"owner": owner, "analysisIds": job_id})
+            raise JobCancelled()
+        update("complete", analysisId=job_id, check_cancel=False)
+    except JobCancelled:
+        detail = (
+            "This retrieval was cancelled after starting a provider request. Check the provider run history before retrying."
+            if paid_started
+            else "This retrieval was cancelled before starting a provider request."
+        )
+        persist_terminal("cancelled", retain_lock=paid_started, detail=detail, error_status=409,
+                         reconciliation_required=paid_started)
     except AcquisitionError as error:
         uncertain = paid_started and (error.uncertain or error.status == 504)
         detail = f"{error.detail} Check the provider run history before retrying." if uncertain else error.detail
-        update("failed", detail=detail, errorStatus=error.status, retain_lock=uncertain)
+        persist_terminal("failed", retain_lock=uncertain, detail=detail, error_status=error.status,
+                         reconciliation_required=uncertain)
     except Exception as error:
         # Provider exceptions may carry request or response objects with private headers.
         LOGGER.error("Marketplace acquisition failed (%s).", type(error).__name__)
-        update("failed", detail="ReviewTrust could not save the marketplace analysis.", errorStatus=503)
+        detail = (
+            "ReviewTrust could not finish the marketplace analysis after starting the provider request. "
+            "Check the provider run history before retrying."
+            if paid_started
+            else "ReviewTrust could not save the marketplace analysis."
+        )
+        persist_terminal("failed", retain_lock=paid_started, detail=detail, error_status=503,
+                         reconciliation_required=paid_started)
     finally:
         if provider is not None:
             provider.close()
 
 
-def job_document(job_id, owner, product, plan, timeout, provider_name="Apify"):
+def job_document(job_id, owner, product, plan, timeout, provider_name="Apify", *, start_epoch=0):
     return {
         "_id": job_id, "owner": owner, "stage": "queued", "provider": provider_name, "active": True,
         "marketplace": product.marketplace, "productId": product.product_id, "productKey": product_key(product),
-        "reviewLimit": plan.limit,
+        "reviewLimit": plan.limit, "historyEpoch": start_epoch,
         "deadline": time.time() + timeout + 90,
         "expiresAt": datetime.now(timezone.utc) + timedelta(days=1),
     }

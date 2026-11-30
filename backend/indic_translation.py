@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import tempfile
+import threading
 import unicodedata
 import urllib.request
 from functools import lru_cache
@@ -110,11 +111,19 @@ class IndicTranslator:
         return {key: " ".join(parts) for key, parts in outputs.items() if parts and all(parts)}
 
 
+_MODEL_LOCK = threading.Lock()
+
+
 @lru_cache(maxsize=1)
-def load_model(path):
+def _load_verified_model(path):
     if not all((path / name).is_file() and sha256(path / name) == digest for name, digest in FILES.items()):
         raise ValueError("The IndicTrans2 directory is incomplete or its file hashes differ from the pinned release.")
     return IndicTranslator(path)
+
+
+def load_model(path):
+    with _MODEL_LOCK:
+        return _load_verified_model(path)
 
 
 if __name__ == "__main__":

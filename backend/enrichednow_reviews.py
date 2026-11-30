@@ -92,9 +92,11 @@ class EnrichedClient:
         self.http.close()
 
     def request(self, method, path, deadline, *, read_limit=12, **options):
+        submitting = method == "POST" and path.endswith("/runs")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise AcquisitionError(504, "EnrichedNow exceeded the retrieval timeout. Check provider runs before retrying.")
+            raise AcquisitionError(504, "EnrichedNow exceeded the retrieval timeout. Check provider runs before retrying.",
+                                   uncertain=submitting)
         timeout = httpx.Timeout(min(remaining, read_limit), connect=min(remaining, 5))
         try:
             with self.http.stream(method, path, timeout=timeout, **options) as response:
@@ -109,26 +111,27 @@ class EnrichedClient:
                         422: (502, "EnrichedNow rejected the scraper input. Check the current scraper schema."),
                         429: (429, "EnrichedNow is rate limiting requests. Try again later."),
                     }
-                    raise AcquisitionError(*errors.get(code, (502, f"EnrichedNow returned HTTP {code}.")))
+                    status, detail = errors.get(code, (502, f"EnrichedNow returned HTTP {code}."))
+                    raise AcquisitionError(status, detail, uncertain=submitting and (code == 409 or code >= 500))
                 data = bytearray()
                 for chunk in response.iter_bytes():
                     if time.monotonic() >= deadline:
-                        raise AcquisitionError(504, "EnrichedNow exceeded the retrieval timeout.")
+                        raise AcquisitionError(504, "EnrichedNow exceeded the retrieval timeout.", uncertain=submitting)
                     if len(data) + len(chunk) > MAX_RESPONSE_BYTES:
-                        raise AcquisitionError(502, "EnrichedNow exceeded the response size limit.")
+                        raise AcquisitionError(502, "EnrichedNow exceeded the response size limit.", uncertain=submitting)
                     data.extend(chunk)
                 payload = json.loads(data)
                 if not isinstance(payload, dict):
                     raise ValueError("Invalid response shape")
                 return payload
         except httpx.TimeoutException as error:
-            raise AcquisitionError(504, "EnrichedNow timed out. Check provider runs before retrying.") from error
+            raise AcquisitionError(504, "EnrichedNow timed out. Check provider runs before retrying.",
+                                   uncertain=submitting) from error
         except (httpx.HTTPError, ValueError, RecursionError) as error:
-            raise AcquisitionError(502, "The EnrichedNow response could not be read.") from error
+            raise AcquisitionError(502, "The EnrichedNow response could not be read.", uncertain=submitting) from error
 
-    def collect(self, plan, settings, update, job_id):
+    def collect(self, plan, settings, update, job_id, *, on_paid_start=None, on_run=None):
         deadline = time.monotonic() + settings.run_timeout
-        update("starting")
         scraper = self.request("GET", f"scrapers/{plan.reference}", deadline)
         if (scraper.get("id") != plan.reference or scraper.get("version") != 1
                 or scraper.get("availability") != "public" or scraper.get("data_class") != "public"
@@ -136,6 +139,9 @@ class EnrichedClient:
                 or nonnegative_int(scraper.get("units_per_request")) != plan.run_units
                 or scraper.get("units_per_record") is not None or scraper.get("units_per_page") is not None):
             raise AcquisitionError(503, "EnrichedNow scraper availability, version or pricing changed. Verify it before running.")
+        update("starting")
+        if on_paid_start is not None:
+            on_paid_start()
         endpoint = f"scrapers/{plan.reference}/runs"
         body = {"input": plan.provider_input}
         headers = {"Idempotency-Key": job_id}
@@ -148,7 +154,9 @@ class EnrichedClient:
             run = self.request("POST", endpoint, deadline, params={"wait": 0}, json=body, headers=headers)
         run_id = run.get("id")
         if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
-            raise AcquisitionError(502, "EnrichedNow returned an invalid run ID.")
+            raise AcquisitionError(502, "EnrichedNow returned an invalid run ID.", uncertain=True)
+        if on_run is not None:
+            on_run(run)
         path = f"runs/{run_id}"
         while True:
             status = run.get("status")
@@ -156,31 +164,37 @@ class EnrichedClient:
             if (run.get("id") != run_id or run.get("scraper_id") != plan.reference
                     or run.get("scraper_version") != 1
                     or not isinstance(status, str) or status not in ACTIVE | TERMINAL or units is None):
-                raise AcquisitionError(502, "EnrichedNow returned inconsistent run status.")
+                raise AcquisitionError(502, "EnrichedNow returned inconsistent run status.", uncertain=True)
             progress = {"providerRunId": run_id, "providerStatus": status, "providerUnits": units}
             reason = run.get("reason")
             if isinstance(reason, str) and REASON.fullmatch(reason):
                 progress["providerReason"] = reason
             update("running" if status in ACTIVE else "retrieving", **progress)
             if units > plan.run_units:
-                raise AcquisitionError(502, "EnrichedNow reported more units than reserved. Check account usage.")
+                raise AcquisitionError(502, "EnrichedNow reported more units than reserved. Check account usage.", uncertain=True)
             if status not in ACTIVE:
                 break
             time.sleep(min(2, max(0, deadline - time.monotonic())))
-            run = self.request("GET", path, deadline)
+            try:
+                run = self.request("GET", path, deadline)
+            except AcquisitionError as error:
+                raise AcquisitionError(error.status, error.detail, uncertain=True) from error
         if status == "unsupported":
             raise AcquisitionError(422, "EnrichedNow could not access a supported public product page for this URL.")
         if status in {"failed", "cancelled"}:
             raise AcquisitionError(502, f"The EnrichedNow run ended with status {status}. Check provider run details.")
 
-        page = self.request("GET", f"{path}/records", deadline, params={"limit": 100})
+        try:
+            page = self.request("GET", f"{path}/records", deadline, params={"limit": 100})
+        except AcquisitionError as error:
+            raise AcquisitionError(error.status, error.detail, uncertain=True) from error
         rows = page.get("records")
         count = nonnegative_int(run.get("record_count"))
         cursor = page.get("next_cursor")
         if (page.get("expired") or not isinstance(rows, list) or len(rows) > 100 or count is None
                 or "next_cursor" not in page or (cursor is not None and (not isinstance(cursor, str) or not cursor))
                 or (cursor is None and len(rows) != count) or (cursor is not None and len(rows) >= count)):
-            raise AcquisitionError(502, "EnrichedNow returned expired or inconsistent records.")
+            raise AcquisitionError(502, "EnrichedNow returned expired or inconsistent records.", uncertain=True)
         return rows, {
             **progress, "partial": status == "partial" or cursor is not None, "providerRecordCount": count,
             "providerFinishedAt": timestamp(run.get("finished_at")), "sampleScope": SCOPE,

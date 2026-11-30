@@ -8,8 +8,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import BoundedSemaphore, Event
-from time import monotonic
-from unittest.mock import patch
+from time import monotonic, sleep
+from unittest.mock import MagicMock, patch
 
 import joblib
 
@@ -59,6 +59,77 @@ class LanguageRoutingTests(unittest.TestCase):
                 self.assertTrue(slot.acquire(timeout=2))
                 slot.release()
 
+    def test_warmup_primes_model_and_concurrent_callers_wait_beyond_one_second(self):
+        slot = BoundedSemaphore()
+        queue = BoundedSemaphore(4)
+        fake_model = MagicMock()
+        loads = 0
+
+        def slow_warm_load(_path):
+            nonlocal loads
+            loads += 1
+            sleep(0.15)
+            return fake_model
+
+        def slow_translate(batch):
+            sleep(1.15)
+            return {key: "The battery lasted 2 hours, but the cable does not work." for key in batch}
+
+        fake_model.translate.side_effect = slow_translate
+
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=2) as pool:
+            path = Path(directory)
+            (path / "model.bin").touch()
+            with patch.multiple(multilingual, LOCAL_TIMEOUT=5.0, _local_slot=slot, _local_queue=queue), patch(
+                "backend.multilingual.model_path", return_value=path,
+            ), patch("backend.multilingual.load_model", side_effect=slow_warm_load), patch(
+                "backend.multilingual.read_cache", return_value=None,
+            ):
+                self.assertTrue(multilingual.warmup_local_translator(timeout=5.0))
+                self.assertEqual(loads, 1)
+                first = pool.submit(multilingual.translate_reviews, [review(FIXTURES[5])],
+                                    owner=None, source="Manual entry")
+                second = pool.submit(multilingual.translate_reviews, [review(FIXTURES[5])],
+                                     owner=None, source="Manual entry")
+                assessed_first, unassessed_first, _ = first.result(5)
+                assessed_second, unassessed_second, _ = second.result(5)
+                self.assertEqual(len(assessed_first), 1)
+                self.assertEqual(len(assessed_second), 1)
+                self.assertEqual((unassessed_first, unassessed_second), ([], []))
+
+    def test_bounded_queue_and_translation_crash_preserve_explicit_unassessed(self):
+        slot = BoundedSemaphore()
+        full_queue = BoundedSemaphore(1)
+        full_queue.acquire()
+        fake_model = MagicMock()
+        fake_model.translate.side_effect = RuntimeError("Simulated inference error")
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "model.bin").touch()
+            with patch.multiple(multilingual, _local_slot=slot, _local_queue=full_queue), patch(
+                "backend.multilingual.model_path", return_value=path,
+            ), patch("backend.multilingual.read_cache", return_value=None):
+                assessed, unassessed, coverage = multilingual.translate_reviews(
+                    [review(FIXTURES[5])], owner=None, source="Manual entry",
+                )
+                self.assertEqual(assessed, [])
+                self.assertEqual(coverage["unassessed"], 1)
+                self.assertEqual(unassessed[0]["languageProcessing"]["status"], "unassessed")
+
+            with patch.multiple(multilingual, _local_slot=slot, _local_queue=BoundedSemaphore(2)), patch(
+                "backend.multilingual.model_path", return_value=path,
+            ), patch("backend.multilingual.load_model", return_value=fake_model), patch(
+                "backend.multilingual.read_cache", return_value=None,
+            ):
+                assessed, unassessed, coverage = multilingual.translate_reviews(
+                    [review(FIXTURES[5])], owner=None, source="Manual entry",
+                )
+                self.assertEqual(assessed, [])
+                self.assertEqual(coverage["unassessed"], 1)
+                self.assertEqual(unassessed[0]["languageProcessing"]["status"], "unassessed")
+                self.assertNotIn("mlScore", unassessed[0])
+
     def test_purpose_written_language_labels(self):
         for row in FIXTURES:
             with self.subTest(row["id"]):
@@ -99,7 +170,7 @@ class LanguageRoutingTests(unittest.TestCase):
             multilingual.translate_reviews(raw, owner="first", source="Manual entry", allow_external=True)
             self.assertEqual(provider.call_count, 3)
 
-    @unittest.skipUnless(BUNDLE_PATH.is_file(), "Install the existing Amazon screening artifact.")
+    @unittest.skipUnless(BUNDLE_PATH.is_file(), "Asset-dependent local test: install the existing Amazon screening artifact.")
     def test_unassessed_rows_excluded_and_exported(self):
         english, unknown = (review(FIXTURES[index]) for index in (0, -1))
         bundle = joblib.load(BUNDLE_PATH)
@@ -147,7 +218,7 @@ def measure():
             "unassessed": [item["review_id"] for item in actual["unassessedReviews"]]}
 
 
-@unittest.skipUnless(os.environ.get("REVIEWTRUST_TEST_INDIC") == "1", "Enable the pinned IndicTrans2 runtime for offline integration.")
+@unittest.skipUnless(os.environ.get("REVIEWTRUST_TEST_INDIC") == "1", "Asset-dependent local test: enable the pinned IndicTrans2 runtime for offline integration.")
 class OfflineTranslationTests(unittest.TestCase):
     def test_real_cpu_translation_and_screening(self):
         data = measure()

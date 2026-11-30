@@ -2,6 +2,8 @@ import json
 import logging
 import os
 import re
+import sys
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -17,7 +19,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from pymongo import DESCENDING, MongoClient, timeout as mongo_timeout
+from pymongo import DESCENDING, MongoClient, ReturnDocument, timeout as mongo_timeout
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from .acquisition_jobs import (
@@ -31,8 +33,9 @@ from .auth import Owner, Settings, initialize_indexes, rate_limit, router as aut
 from .comparison import PROJECTION as COMPARISON_PROJECTION, comparison_report
 from .enrichednow_reviews import SCRAPERS, EnrichedSettings, choose_enriched, configured_sites
 from .google_login import router as google_router
+from .indic_translation import model_path as indic_model_path
 from .intake import load_snapshot, marketplace_product, normalize_marketplace_url, read_csv
-from .multilingual import analyze_multilingual, clear_translation_cache, external_configured
+from .multilingual import analyze_multilingual, clear_translation_cache, external_configured, warmup_local_translator
 from .reports import csv_report, pdf_report
 from .schemas import MAX_FILE_BYTES, ManualInput, Review, prepare_reviews
 from .screening import load_study, policy_for_artifact
@@ -135,6 +138,14 @@ async def lifespan(app):
     app.state.collection = client[os.environ.get("REVIEWTRUST_MONGO_DB", "reviewtrust")]["analyses"]
     if not storage_ready(app.state, 5):
         LOGGER.warning("Could not initialize MongoDB at startup. Readiness will retry.")
+    warmup_env = os.environ.get("REVIEWTRUST_INDIC_WARMUP")
+    should_warm = (
+        warmup_env.strip().lower() in {"1", "true", "yes"}
+        if warmup_env is not None
+        else ("unittest" not in sys.modules and "pytest" not in sys.modules)
+    )
+    if should_warm and (indic_model_path() / "model.bin").is_file():
+        threading.Thread(target=warmup_local_translator, name="indic-warmup", daemon=True).start()
     try:
         yield
     finally:
@@ -159,7 +170,7 @@ def storage_ready(state, deadline):
                     jobs, ledger = stores(collection)
                     jobs.create_index([("owner", 1), ("productKey", 1)], unique=True,
                                       partialFilterExpression={"active": True})
-                    for temporary in (jobs, ledger, db.ai_summaries, db.analysis_progress):
+                    for temporary in (jobs, ledger, db.ai_summaries, db.analysis_progress, db.cancelled_analyses):
                         temporary.create_index("expiresAt", expireAfterSeconds=0)
                     db.ai_summaries.create_index([("owner", 1), ("analysisIds", 1)])
                     state.auth_ready = True
@@ -212,7 +223,7 @@ def require_model(request):
 
 
 def begin_analysis(request: Request, owner: Owner):
-    rate_limit(request, "analysis-intake", email=owner, limit=60, account_limit=15)
+    rate_limit(request, "analysis-intake", email=owner, limit=60, account_limit=15, per_account_only=True)
     identity = request.headers.get("x-reviewtrust-progress")
     if identity and not ANALYSIS_ID.fullmatch(identity):
         raise HTTPException(422, "Invalid analysis progress identifier.")
@@ -250,24 +261,65 @@ def analysis_progress(request: Request, owner: Owner, identity: str):
     return progress
 
 
+def current_history_epoch(db, owner):
+    record = db.history_state.find_one({"_id": owner}, {"epoch": 1})
+    return record["epoch"] if record else 0
+
+
+def bump_history_epoch(db, owner):
+    record = db.history_state.find_one_and_update(
+        {"_id": owner}, {"$inc": {"epoch": 1}}, upsert=True, return_document=ReturnDocument.AFTER,
+    )
+    return record["epoch"]
+
+
+def analysis_cancelled(db, owner, start_epoch, analysis_id=None):
+    if current_history_epoch(db, owner) != start_epoch:
+        return True
+    if analysis_id and db.cancelled_analyses.find_one({"_id": f"{owner}:{analysis_id}"}, {"_id": 1}):
+        return True
+    return False
+
+
 def save_analysis(request, owner, records, *, progress, archive=None, allow_external=False, **metadata):
     try:
         reviews = prepare_reviews(records)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+    db = request.app.state.collection.database
+    start_epoch = current_history_epoch(db, owner)
+    raw_identity = request.headers.get("x-reviewtrust-progress")
+    progress_id = raw_identity if raw_identity and ANALYSIS_ID.fullmatch(raw_identity) else None
+
+    def guarded_progress(stage):
+        if analysis_cancelled(db, owner, start_epoch, progress_id):
+            progress("cancelled")
+            raise HTTPException(409, "Analysis was cancelled because history was cleared.")
+        progress(stage)
+
+    if analysis_cancelled(db, owner, start_epoch, progress_id):
+        progress("cancelled")
+        raise HTTPException(409, "Analysis was cancelled because history was cleared.")
     result = analyze_multilingual(
         reviews, require_model(request), owner=owner, screening=request.app.state.screening,
         allow_external=allow_external and archive is None,
-        progress=progress,
-        remote_budget=lambda: rate_limit(request, "external-translation", email=owner, limit=20, account_limit=5),
+        progress=guarded_progress,
+        remote_budget=lambda: rate_limit(
+            request, "external-translation", email=owner, limit=20, account_limit=5, per_account_only=True,
+        ),
         **metadata,
     )
     if archive:
         # Keep derived results only. The research release does not separately license review-text redistribution.
         result.update(reviewArchive=archive, analyzedReviews=[], unassessedReviews=[], positiveTopics=[], negativeTopics=[])
     result["id"] = uuid4().hex
-    progress("saving")
+    guarded_progress("saving")
     request.app.state.collection.insert_one({"_id": result["id"], "owner": owner, **result})
+    if analysis_cancelled(db, owner, start_epoch, progress_id):
+        request.app.state.collection.delete_one({"_id": result["id"], "owner": owner})
+        delete_summaries(request, owner, [result["id"]])
+        progress("cancelled")
+        raise HTTPException(409, "Analysis was cancelled because history was cleared.")
     progress("saved")
     return result
 
@@ -465,12 +517,13 @@ def start_live_analysis(
         if not state.storage_ready and not storage_ready(state, 2):
             raise AcquisitionError(503, "Analysis storage is initializing. Try again in a moment.")
         jobs, ledger = stores(state.collection)
+        start_epoch = current_history_epoch(state.collection.database, owner)
         job_id = uuid4().hex
-        job = job_document(job_id, owner, product, plan, settings.run_timeout, provider_name)
+        job = job_document(job_id, owner, product, plan, settings.run_timeout, provider_name, start_epoch=start_epoch)
         active = {"owner": owner, "productKey": job["productKey"], "active": True}
         if existing := jobs.find_one(active):
             return queued_job(existing)
-        rate_limit(request, "marketplace-intake", email=owner, limit=60, account_limit=15)
+        rate_limit(request, "marketplace-intake", email=owner, limit=60, account_limit=15, per_account_only=True)
         try:
             jobs.insert_one(job)
         except DuplicateKeyError:
@@ -491,7 +544,7 @@ def start_live_analysis(
         raise HTTPException(error.status, error.detail) from error
 
     background.add_task(run_marketplace_job, state, job_id, owner, product, plan, settings, previous,
-                        provider_name=provider_name)
+                        provider_name=provider_name, start_epoch=start_epoch)
     return queued_job(job)
 
 
@@ -511,11 +564,24 @@ def live_status(request: Request, owner: Owner, job_id: str):
         raise HTTPException(404, "This retrieval job was not found.")
     public = ("stage", "marketplace", "productId", "reviewLimit", "provider", "providerStatus",
               "providerRunId", "providerCostUsd", "providerUnits", "providerReason",
-              "retrievedCount", "analysisId", "detail", "errorStatus")
+              "retrievedCount", "analysisId", "detail", "errorStatus", "reconciliationRequired")
     result = {"id": job_id, **{key: job[key] for key in public if key in job}}
     if job["stage"] == "complete" and not collection.find_one({"_id": job_id, "owner": owner}, {"_id": 1}):
         raise HTTPException(404, "This retrieval result was deleted from your history.")
-    if job["stage"] not in {"complete", "failed"} and (
+    if job.get("cancelled") and job["stage"] not in {"complete", "failed", "cancelled"}:
+        paid = bool(job.get("paidStarted") or job.get("providerRunId"))
+        result.update(
+            stage="cancelled",
+            errorStatus=409,
+            reconciliationRequired=paid,
+            detail=(
+                "This retrieval was cancelled after starting a provider request. Check the provider run history before retrying."
+                if paid
+                else "This retrieval was cancelled."
+            ),
+        )
+        return result
+    if job["stage"] not in {"complete", "failed", "cancelled"} and not job.get("cancelled") and (
         job["stage"] == "screening" or time.time() >= job["deadline"]
     ):
         # Recover a completed analysis even if saving the final progress update failed.
@@ -526,6 +592,23 @@ def live_status(request: Request, owner: Owner, job_id: str):
             result.update(stage="failed", errorStatus=504,
                           detail="The retrieval exceeded its time limit. Check the provider's runs before retrying.")
     return result
+
+
+@app.post("/api/marketplace/jobs/{job_id}/cancel")
+def cancel_live_job(request: Request, owner: Owner, job_id: str):
+    if not ANALYSIS_ID.fullmatch(job_id):
+        raise HTTPException(404, "This retrieval job was not found.")
+    collection = request.app.state.collection
+    db = collection.database
+    jobs, _ = stores(collection)
+    job = jobs.find_one({"_id": job_id, "owner": owner})
+    if job is None:
+        raise HTTPException(404, "This retrieval job was not found.")
+    if job["stage"] == "complete":
+        raise HTTPException(409, "This retrieval already finished.")
+    if job["stage"] not in {"failed", "cancelled"}:
+        mark_cancelled_ids(db, owner, [job_id], reason="user-cancelled")
+    return live_status(request, owner, job_id)
 
 
 HistoryMarketplace = Literal["Amazon", "Flipkart", "Manual Input", "Uploaded CSV", "Demonstration"]
@@ -618,17 +701,49 @@ class BulkDelete(BaseModel):
     ids: list[AnalysisId] = Field(min_length=1, max_length=200)
 
 
-def delete_history(request, owner, ids=None):
+def mark_cancelled_ids(db, owner, ids, *, reason):
+    expires = datetime.now(timezone.utc) + timedelta(days=1)
+    for analysis_id in ids:
+        db.cancelled_analyses.update_one(
+            {"_id": f"{owner}:{analysis_id}"},
+            {"$set": {"owner": owner, "analysisId": analysis_id, "expiresAt": expires}},
+            upsert=True,
+        )
+    jobs = db["marketplace_jobs"]
+    cancelled_jobs = jobs.update_many(
+        {"_id": {"$in": ids}, "owner": owner, "stage": {"$nin": ["complete", "failed", "cancelled"]}},
+        {"$set": {"cancelled": True, "cancelReason": reason}},
+    ).matched_count
+    cancelled_progress = db.analysis_progress.update_many(
+        {"_id": {"$in": [f"{owner}:{item}" for item in ids]}, "owner": owner, "stage": {"$ne": "saved"}},
+        {"$set": {"stage": "cancelled"}},
+    ).matched_count
+    return cancelled_jobs + cancelled_progress
+
+
+def delete_history(request, owner, ids=None, *, return_cancelled=False):
     collection = request.app.state.collection
+    db = collection.database
     filters = {"owner": owner}
     if ids is not None:
         filters["_id"] = {"$in": ids}
+        cancelled = mark_cancelled_ids(db, owner, ids, reason="deleted")
+    else:
+        bump_history_epoch(db, owner)
+        cancelled = db["marketplace_jobs"].update_many(
+            {"owner": owner, "stage": {"$nin": ["complete", "failed", "cancelled"]}},
+            {"$set": {"cancelled": True, "cancelReason": "history-cleared"}},
+        ).matched_count
+        cancelled += db.analysis_progress.update_many(
+            {"owner": owner, "stage": {"$ne": "saved"}},
+            {"$set": {"stage": "cancelled"}},
+        ).matched_count
     # Reviews and export inputs are embedded in these documents.
     deleted = collection.delete_many(filters).deleted_count
     delete_summaries(request, owner, ids)
-    if deleted:
+    if deleted or ids is None:
         clear_translation_cache(owner)
-    return deleted
+    return (deleted, cancelled) if return_cancelled else deleted
 
 
 @app.delete("/api/analyses")
@@ -643,9 +758,12 @@ def bulk_delete(request: Request, owner: Owner, body: BulkDelete):
 
 @app.delete("/api/analyses/{analysis_id}")
 def delete_analysis(request: Request, owner: Owner, analysis_id: str):
-    if not ANALYSIS_ID.fullmatch(analysis_id) or not delete_history(request, owner, [analysis_id]):
+    if not ANALYSIS_ID.fullmatch(analysis_id):
         raise HTTPException(404, "Analysis was not found in your history.")
-    return {"deleted": 1}
+    deleted, cancelled = delete_history(request, owner, [analysis_id], return_cancelled=True)
+    if not deleted and not cancelled:
+        raise HTTPException(404, "Analysis was not found in your history.")
+    return {"deleted": deleted}
 
 
 @app.get("/api/analyses/{analysis_id}")

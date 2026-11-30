@@ -18,13 +18,19 @@ from backend.main import app
 from backend.tests.auth_support import ORIGIN, register
 
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
+OTT_MODEL = Path(os.environ.get(
+    "REVIEWTRUST_TEST_OTT_MODEL", str(Path(__file__).resolve().parents[1] / "artifacts" / "model.joblib"),
+))
 REVIEWS = [
     {"review_text": "The headphones stayed connected on my two-hour commute.", "rating": 4},
     {"review_text": "=Broken after a week, with no sound from the right side.", "rating": 5},
 ]
 
 
-@unittest.skipUnless(MONGO_URI, "Set REVIEWTRUST_TEST_MONGO_URI for real MongoDB integration tests.")
+@unittest.skipUnless(
+    MONGO_URI and OTT_MODEL.is_file(),
+    "Asset-dependent local test: install the Ott model and set REVIEWTRUST_TEST_MONGO_URI.",
+)
 class ApiTests(unittest.TestCase):
     def setUp(self):
         db = "reviewtrust_test_" + uuid4().hex

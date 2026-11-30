@@ -3,6 +3,7 @@
 import json
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ TOKEN = "enriched-test-token"
 STAMP = "2025-01-12T09:10:24Z"
 ID = "run_0123456789abcdef01234567"
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
+AMAZON_MODEL = Path(__file__).resolve().parents[1] / "artifacts" / "amazon-model.joblib"
 SETTINGS = {
     "ENRICHEDNOW_API_KEY": TOKEN, "ENRICHEDNOW_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart",
     "REVIEWTRUST_LIVE_PROVIDER": "auto", "ENRICHEDNOW_DAILY_UNITS": "6",
@@ -158,7 +160,10 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(error.exception.status, status)
 
 
-@unittest.skipUnless(MONGO_URI, "Set REVIEWTRUST_TEST_MONGO_URI for real MongoDB integration")
+@unittest.skipUnless(
+    MONGO_URI and AMAZON_MODEL.is_file(),
+    "Asset-dependent local test: install the Amazon model and set REVIEWTRUST_TEST_MONGO_URI.",
+)
 class LiveEndpointTests(unittest.TestCase):
     def setUp(self):
         name = "reviewtrust_enriched_test_" + uuid4().hex

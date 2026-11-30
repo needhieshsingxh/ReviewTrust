@@ -3,7 +3,9 @@
 import hashlib
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -17,7 +19,7 @@ from pymongo import MongoClient
 
 from backend.auth import digest, now
 from backend.main import app
-from backend.tests.auth_support import ORIGIN, PASSWORD, register
+from backend.tests.auth_support import ORIGIN, PASSWORD, ensure_test_bundle, register
 
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
 ORIGIN_HEADER = {"Origin": ORIGIN}
@@ -37,6 +39,7 @@ class AccountTests(unittest.TestCase):
             "REVIEWTRUST_SESSION_HOURS": "168", "GOOGLE_OAUTH_CLIENT_ID": "", "GOOGLE_OAUTH_CLIENT_SECRET": "",
         }))
         self.client = self.enterContext(TestClient(app))
+        self.enterContext(ensure_test_bundle(app))
 
     def make(self, title, headers):
         result = self.client.post("/api/analyze/manual", headers=headers, json={
@@ -216,3 +219,148 @@ class AccountTests(unittest.TestCase):
                                              follow_redirects=False).headers["location"], ORIGIN + "/login?google=failed")
             self.client.cookies.clear()
             self.assertEqual(self.client.get("/api/auth/session", headers=owner).json()["user"]["method"], "password")
+
+    def test_reverse_proxy_rate_limiting_isolates_users_and_ignores_spoofed_headers(self):
+        _, owner_a = register(self.client, "ProxyUserA")
+        _, owner_b = register(self.client, "ProxyUserB")
+        sample = {"reviews": [{"review_text": "The clamp works properly on my desk.", "rating": 4}]}
+
+        with patch("backend.auth.now", return_value=now()):
+            # Authenticated limits are scoped per owner so one user behind Next.js cannot exhaust another.
+            for attempt in range(16):
+                response = self.client.post("/api/analyze/manual", headers=owner_a, json=sample)
+                self.assertEqual(response.status_code, 201 if attempt < 15 else 429)
+            self.assertEqual(self.client.post("/api/analyze/manual", headers=owner_b, json=sample).status_code, 201)
+
+            with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), patch(
+                "backend.ai_cache.review_summary", return_value={
+                    "provider": "Gemini", "model": "test", "generatedAt": "2026-11-29",
+                    "mode": "aggregates", "overall": "Summary", "considerations": [],
+                },
+            ):
+                doc = self.db.analyses.find_one({"owner": {"$regex": "^account:"}})
+                owner_a_id = "account:" + self.client.get("/api/auth/session", headers=owner_a).json()["user"]["id"]
+                owner_b_id = "account:" + self.client.get("/api/auth/session", headers=owner_b).json()["user"]["id"]
+                for owner_key, prefix in ((owner_a_id, "a"), (owner_b_id, "b")):
+                    for idx in range(6):
+                        aid = f"{prefix}{idx:031x}"
+                        self.db.analyses.insert_one({**doc, "_id": aid, "id": aid, "owner": owner_key, "inputSource": "Manual entry"})
+                for idx in range(6):
+                    resp = self.client.post(f"/api/analyses/a{idx:031x}/ai-summary", headers=owner_a, json={"consent": True})
+                    self.assertEqual(resp.status_code, 200 if idx < 5 else 429, resp.text)
+                self.assertEqual(self.client.post("/api/analyses/b0" + "0" * 30 + "/ai-summary",
+                                                  headers=owner_b, json={"consent": True}).status_code, 200)
+
+        # Untrusted forwarding headers are ignored by default and cannot bypass or poison IP limits.
+        untrusted = TestClient(app, client=("198.51.100.5", 50000))
+        self.addCleanup(untrusted.close)
+        with patch("backend.auth.now", return_value=now()), patch.object(
+            app.state, "auth", app.state.auth.__class__(ORIGIN, 604800, "test-client", "test-secret"),
+        ):
+            for idx in range(41):
+                resp = untrusted.post("/api/auth/google/start", headers={
+                    **ORIGIN_HEADER, "X-Forwarded-For": f"203.0.113.{idx + 1}", "X-Real-IP": f"203.0.113.{idx + 1}",
+                })
+                self.assertEqual(resp.status_code, 200 if idx < 40 else 429)
+
+        # Trusted proxy uses rightmost untrusted hop from X-Forwarded-For and ignores untrusted direct peers.
+        with patch.dict(os.environ, {
+            "GOOGLE_OAUTH_CLIENT_ID": "test-client", "GOOGLE_OAUTH_CLIENT_SECRET": "test-secret",
+            "REVIEWTRUST_TRUSTED_PROXIES": "127.0.0.1/8", "REVIEWTRUST_CLIENT_IP_HEADER": "x-forwarded-for",
+        }):
+            trusted_auth = app.state.auth.__class__.from_env()
+        proxy_client = TestClient(app, client=("127.0.0.1", 50000))
+        self.addCleanup(proxy_client.close)
+        with patch("backend.auth.now", return_value=now()), patch.object(app.state, "auth", trusted_auth):
+            for idx in range(41):
+                resp = proxy_client.post("/api/auth/google/start", headers={
+                    **ORIGIN_HEADER, "X-Forwarded-For": f"198.51.100.{idx + 1}, 203.0.113.10, 127.0.0.1",
+                })
+                self.assertEqual(resp.status_code, 200 if idx < 40 else 429)
+            # Second client behind the same proxy retains its full allowance.
+            self.assertEqual(proxy_client.post("/api/auth/google/start", headers={
+                **ORIGIN_HEADER, "X-Forwarded-For": "203.0.113.20",
+            }).status_code, 200)
+            # Spoofed leftmost header cannot evade rate limit when rightmost untrusted hop is exhausted.
+            self.assertEqual(proxy_client.post("/api/auth/google/start", headers={
+                **ORIGIN_HEADER, "X-Forwarded-For": "203.0.113.20, 203.0.113.10",
+            }).status_code, 429)
+            # Malformed rightmost token cannot fall back to an earlier spoofed IP.
+            self.assertEqual(proxy_client.post("/api/auth/google/start", headers={
+                **ORIGIN_HEADER, "X-Forwarded-For": "203.0.113.10, not-an-ip",
+            }).status_code, 200)
+            # Direct untrusted peer that already hit 40 cannot bypass limit by spoofing X-Forwarded-For.
+            self.assertEqual(untrusted.post("/api/auth/google/start", headers={
+                **ORIGIN_HEADER, "X-Forwarded-For": "203.0.113.20",
+            }).status_code, 429)
+
+        untrusted_fresh = TestClient(app, client=("198.51.100.6", 50000))
+        self.addCleanup(untrusted_fresh.close)
+        with patch("backend.auth.now", return_value=now()), patch.object(app.state, "auth", trusted_auth):
+            # Direct untrusted peer cannot poison an exhausted client's IP bucket via X-Forwarded-For.
+            self.assertEqual(untrusted_fresh.post("/api/auth/google/start", headers={
+                **ORIGIN_HEADER, "X-Forwarded-For": "203.0.113.10",
+            }).status_code, 200)
+
+        with patch.dict(os.environ, {
+            "GOOGLE_OAUTH_CLIENT_ID": "test-client", "GOOGLE_OAUTH_CLIENT_SECRET": "test-secret",
+            "REVIEWTRUST_TRUSTED_PROXIES": "127.0.0.1/8", "REVIEWTRUST_CLIENT_IP_HEADER": "x-real-ip",
+        }):
+            real_ip_auth = app.state.auth.__class__.from_env()
+        with patch("backend.auth.now", return_value=now()), patch.object(app.state, "auth", real_ip_auth):
+            for idx in range(41):
+                resp = proxy_client.post("/api/auth/google/start", headers={
+                    **ORIGIN_HEADER, "X-Real-IP": "203.0.113.30",
+                })
+                self.assertEqual(resp.status_code, 200 if idx < 40 else 429)
+            self.assertEqual(proxy_client.post("/api/auth/google/start", headers={
+                **ORIGIN_HEADER, "X-Real-IP": "203.0.113.31",
+            }).status_code, 200)
+
+    def test_clear_history_while_local_analysis_is_running_prevents_reappearance(self):
+        _, owner = register(self.client, "ClearWhileRunning")
+        entered, release = Event(), Event()
+        progress_id = "b" * 32
+
+        def slow_analyze(*args, **kwargs):
+            entered.set()
+            release.wait(5)
+            return {
+                "productName": "Should Not Appear", "productId": None, "marketplace": "Manual Input",
+                "inputSource": "Manual entry", "isDemoDataset": False, "provenance": None,
+                "analysisDate": "2026-11-29T00:00:00+00:00", "modelName": "Logistic Regression",
+                "datasetDigest": "fixture", "modelDataset": "Fixture", "modelPositiveLabel": "fixture",
+                "totalReviews": 1, "trustScore": 50.0, "trustStatus": "Experimental indicator",
+                "screening": {"method": "ml-only", "threshold": 49, "source": "Test"},
+                "scoringVersion": "ml-screening-v2", "originalRating": 4, "adjustedRating": 4,
+                "classificationCounts": {"likelyGenuine": 1, "likelyGenuinePct": 100, "uncertain": 0, "uncertainPct": 0,
+                                         "suspicious": 0, "suspiciousPct": 0},
+                "sentimentCounts": {"positive": 1, "positivePct": 100, "neutral": 0, "neutralPct": 0,
+                                    "negative": 0, "negativePct": 0},
+                "suspiciousPatternCounts": {"duplicateCount": 0, "ratingMismatchCount": 0, "burstCount": 0,
+                                            "unusualReviewerCount": 0, "extremeSentimentCount": 0,
+                                            "promotionalLanguageCount": 0},
+                "ratingDistribution": [{"star": 4, "count": 1, "percentage": 100, "adjustedCount": 1}],
+                "timeline": [], "positiveTopics": [], "negativeTopics": [], "analyzedReviews": [],
+                "unassessedReviews": [],
+                "languageCoverage": {"received": 1, "direct": 1, "translated": 0, "unassessed": 0,
+                                     "languages": {"en": 1}, "translators": {}},
+            }
+
+        with patch("backend.main.analyze_multilingual", side_effect=slow_analyze), ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(
+                self.client.post, "/api/analyze/manual",
+                headers={**owner, "X-ReviewTrust-Progress": progress_id},
+                json={"reviews": [{"review_text": "Clear test clamp.", "rating": 4}]},
+            )
+            try:
+                self.assertTrue(entered.wait(5))
+                cleared = self.client.delete("/api/analyses", headers=owner)
+                self.assertEqual(cleared.status_code, 200)
+            finally:
+                release.set()
+            response = pending.result(5)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.client.get("/api/analyses", headers=owner).json()["entries"], [])
+        self.assertEqual(self.db.analyses.count_documents({}), 0)
+        self.assertEqual(self.client.get(f"/api/analysis-progress/{progress_id}", headers=owner).json()["stage"], "cancelled")

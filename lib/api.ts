@@ -166,12 +166,12 @@ export async function request(path: string, init?: RequestInit, privateRequest =
 }
 
 interface ProcessingProgress {
-  stage: "validating" | "archive-lookup" | "detecting" | "translating" | "screening-model" | "saving" | "saved";
+  stage: "validating" | "archive-lookup" | "detecting" | "translating" | "screening-model" | "saving" | "saved" | "cancelled";
 }
 
 export interface RetrievalProgress {
   id: string;
-  stage: "queued" | "starting" | "running" | "retrieving" | "cached" | "screening" | "complete" | "failed" | ProcessingProgress["stage"];
+  stage: "queued" | "starting" | "running" | "retrieving" | "cached" | "screening" | "complete" | "failed" | "cancelled" | ProcessingProgress["stage"];
   marketplace: string;
   productId: string;
   reviewLimit: number;
@@ -181,6 +181,7 @@ export interface RetrievalProgress {
   analysisId?: string;
   detail?: string;
   errorStatus?: number;
+  reconciliationRequired?: boolean;
 }
 
 export type AnalysisProgress = RetrievalProgress | ProcessingProgress;
@@ -201,33 +202,48 @@ export function retrievalMessage(progress: AnalysisProgress) {
     case "saving": return "Saving the analysis to your history.";
     case "saved": return "Analysis saved.";
     case "complete": return "Review retrieval and screening completed.";
+    case "cancelled": return ("detail" in progress && progress.detail) || "This analysis was cancelled.";
     case "failed": return progress.detail ?? "Review retrieval failed.";
   }
 }
 
-async function submitLiveUrl(url: string, onProgress?: (progress: RetrievalProgress) => void) {
+async function submitLiveUrl(url: string, onProgress?: (progress: RetrievalProgress) => void, signal?: AbortSignal) {
   const form = new FormData();
   form.append("url", url);
-  const start = await request("analyze/url/live", { method: "POST", body: form });
+  const start = await request("analyze/url/live", { method: "POST", body: form, signal });
   let job = await start.json() as RetrievalProgress;
   const deadline = Date.now() + 7 * 60 * 1000;
 
   for (;;) {
     onProgress?.(job);
-    if (job.stage === "complete" && job.analysisId) return getAnalysis(job.analysisId);
-    if (job.stage === "failed") throw new Error(retrievalMessage(job));
+    if (job.stage === "complete" && job.analysisId) return getAnalysis(job.analysisId, signal);
+    if (job.stage === "failed" || job.stage === "cancelled") throw new Error(retrievalMessage(job));
     if (Date.now() > deadline) {
       throw new Error("The browser stopped waiting for this retrieval. Check analysis history and the provider’s runs before retrying.");
     }
-    await new Promise((resolve) => window.setTimeout(resolve, 1500));
-    const response = await request(`marketplace/jobs/${encodeURIComponent(job.id)}`);
+    await new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      const onAbort = () => {
+        window.clearTimeout(handle);
+        reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+      };
+      const handle = window.setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, 1500);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    const response = await request(`marketplace/jobs/${encodeURIComponent(job.id)}`, { signal });
     job = await response.json() as RetrievalProgress;
   }
 }
 
-export async function submitAnalysis(input: AnalysisInput, onProgress?: (progress: AnalysisProgress) => void) {
-  if (input.kind === "live-url") return submitLiveUrl(input.url, onProgress);
-  const init: RequestInit = { method: "POST" };
+export async function submitAnalysis(input: AnalysisInput, onProgress?: (progress: AnalysisProgress) => void, signal?: AbortSignal) {
+  if (input.kind === "live-url") return submitLiveUrl(input.url, onProgress, signal);
+  const init: RequestInit = { method: "POST", signal };
   if (input.kind === "manual") {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify({ allowExternalTranslation: input.allowExternalTranslation ?? false, reviews: input.reviews.map((review) => ({
@@ -241,6 +257,8 @@ export async function submitAnalysis(input: AnalysisInput, onProgress?: (progres
     init.body = form;
   }
   const stage = new AbortController();
+  const stopStage = () => stage.abort();
+  signal?.addEventListener("abort", stopStage, { once: true });
   let timer: number | undefined;
   if (onProgress && typeof crypto.randomUUID === "function") {
     const id = crypto.randomUUID().replaceAll("-", "");
@@ -265,6 +283,7 @@ export async function submitAnalysis(input: AnalysisInput, onProgress?: (progres
     const response = await request(input.kind === "archive-url" ? "analyze/url/archive" : `analyze/${input.kind}`, init);
     return mapAnalysis(await response.json() as ApiAnalysisResult);
   } finally {
+    signal?.removeEventListener("abort", stopStage);
     stage.abort();
     window.clearTimeout(timer);
   }

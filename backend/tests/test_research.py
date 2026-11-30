@@ -72,7 +72,7 @@ class CohortTests(unittest.TestCase):
 
 
 @unittest.skipUnless(MONGO_URI and AMAZON_MODEL.is_file() and OTT_MODEL.is_file(),
-                     "Set the MongoDB test URI and train both research artifacts.")
+                     "Asset-dependent local test: set REVIEWTRUST_TEST_MONGO_URI and install both research artifacts.")
 class ResearchApiTests(unittest.TestCase):
     def test_studies_and_active_inference_match_real_artifacts(self):
         db = "reviewtrust_test_" + uuid4().hex

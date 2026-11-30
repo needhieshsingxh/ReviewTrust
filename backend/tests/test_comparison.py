@@ -46,7 +46,7 @@ class ComparisonNotesTests(unittest.TestCase):
         self.assertTrue(any("same listing" in warning for warning in warnings))
 
 
-@unittest.skipUnless(MONGO_URI and ARCHIVE.is_file(), "Install the archive and set REVIEWTRUST_TEST_MONGO_URI.")
+@unittest.skipUnless(MONGO_URI and ARCHIVE.is_file(), "Asset-dependent local test: install the archive and set REVIEWTRUST_TEST_MONGO_URI.")
 class ComparisonApiTests(unittest.TestCase):
     def test_real_archive_pair_isolation_aggregate_reports_and_no_provider_use(self):
         name = "reviewtrust_test_compare_" + uuid4().hex

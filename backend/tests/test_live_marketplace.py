@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
@@ -24,6 +25,7 @@ AMAZON = "https://www.amazon.in/widget/dp/B08N5WRWNW/ref=share?tag=ignore"
 FLIPKART = "https://www.flipkart.com/fixture-table/p/itm12345678?pid=KIT123456789&lid=ignore"
 TOKEN = "reviewtrust-test-token"
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
+AMAZON_MODEL = Path(__file__).resolve().parents[1] / "artifacts" / "amazon-model.joblib"
 SETTINGS = {
     "APIFY_API_TOKEN": TOKEN, "APIFY_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart",
     "APIFY_AMAZON_TASK_ID": "", "APIFY_FLIPKART_TASK_ID": "TestFlipkartTask",
@@ -288,7 +290,10 @@ class ProviderTests(unittest.TestCase):
                 self.assertFalse(any(req.url.host == "outside.invalid" for req in transport.requests))
 
 
-@unittest.skipUnless(MONGO_URI, "Set REVIEWTRUST_TEST_MONGO_URI for real MongoDB integration tests.")
+@unittest.skipUnless(
+    MONGO_URI and AMAZON_MODEL.is_file(),
+    "Asset-dependent local test: install the Amazon model and set REVIEWTRUST_TEST_MONGO_URI.",
+)
 class LiveMarketplaceApiTests(unittest.TestCase):
     def setUp(self):
         db = "reviewtrust_test_" + uuid4().hex
