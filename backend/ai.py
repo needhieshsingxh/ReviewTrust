@@ -1,6 +1,7 @@
 """Bounded Gemini calls and grounded, display-ready review summaries."""
 
 import json
+import logging
 import os
 import re
 from datetime import datetime, timezone
@@ -12,12 +13,19 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .comparison import PATTERNS, comparison_notes
 
+LOGGER = logging.getLogger(__name__)
+LOCAL_SUMMARY_PROVIDER = "ReviewTrust local fallback"
+
 DEFAULT_MODEL = "gemini-3.1-flash-lite"
 API = "https://generativelanguage.googleapis.com/v1beta/models/"
 VERSION = 1
 MINIMAL_THINKING = {"thinkingLevel": "minimal"}
 PII = re.compile(r"https?://\S+|www\.\S+|[\w.+-]+@[\w.-]+\.\w+|(?:\+?\d[\d .()-]{7,}\d)", re.I)
 INJECTION = re.compile(r"ignore (?:all |the )?(?:previous|prior|above) (?:instructions|prompts)|system prompt|developer message", re.I)
+
+
+class GeminiUnavailable(HTTPException):
+    """The configured Gemini service could not serve this request."""
 
 
 class Selection(BaseModel):
@@ -94,13 +102,16 @@ def generate(schema, instructions, data, *, timeout=40, output_limit=1200):
         with httpx.Client(timeout=httpx.Timeout(timeout, connect=5), follow_redirects=False, trust_env=False) as client:
             response = client.post(API + model + ":generateContent", headers={"x-goog-api-key": key}, json=body)
     except httpx.TimeoutException:
-        raise HTTPException(504, "Gemini timed out. Try again later.") from None
+        raise GeminiUnavailable(504, "Gemini timed out. Try again later.") from None
     except httpx.RequestError:
-        raise HTTPException(502, "Could not reach Gemini. Try again later.") from None
+        raise GeminiUnavailable(502, "Could not reach Gemini. Try again later.") from None
     if response.status_code == 429:
-        raise HTTPException(429, "Gemini's rate or project quota was reached. Try again later.")
+        raise GeminiUnavailable(429, "Gemini's rate or project quota was reached. Try again later.")
     if response.status_code in {400, 401, 403, 404}:
         raise HTTPException(503, "Gemini rejected the server configuration. Check the key, model access and billing.")
+    if response.status_code >= 500:
+        LOGGER.warning("Gemini %s returned upstream HTTP %s", model, response.status_code)
+        raise GeminiUnavailable(502, "Gemini could not generate a summary. Try again later.")
     if not response.is_success:
         raise HTTPException(502, "Gemini could not generate a summary. Try again later.")
     try:
@@ -119,6 +130,20 @@ def generate(schema, instructions, data, *, timeout=40, output_limit=1200):
         }
     except (KeyError, TypeError, ValueError, ValidationError):
         raise HTTPException(502, "Gemini returned an incomplete or invalid summary. Try again later.") from None
+
+
+def select_summary(schema, instructions, data, fallback):
+    try:
+        return generate(schema, instructions, data)
+    except GeminiUnavailable as error:
+        LOGGER.info("Using local aggregate summary after Gemini request failed (%s)", error.status_code)
+        return fallback, {
+            "provider": LOCAL_SUMMARY_PROVIDER,
+            "model": "Aggregate metrics",
+            "generatedAt": datetime.now(timezone.utc).isoformat(),
+            "version": VERSION,
+            "usage": {},
+        }
 
 
 def review_excerpts(item):
@@ -185,12 +210,19 @@ def review_summary(item, mode):
     choices = dict(CONSIDERATIONS)
     if not excerpts:
         choices.pop("tradeoffs")
-    selected, data = generate(ReviewSelection, INSTRUCTIONS, {
+    fallback = ReviewSelection(
+        overall=[], advantages=[], disadvantages=[], belowCutoff=[],
+        patterns=list(patterns)[:3], considerations=["coverage", "screening", "listing"],
+    )
+    selected, data = select_summary(ReviewSelection, INSTRUCTIONS, {
         "sample": total, "sentimentCounts": {key: sentiment.get(key) for key in ("positive", "neutral", "negative")},
         "reviews": {key: {field: value for field, value in review.items() if field != "reviewId"}
                     for key, review in excerpts.items()},
         "patterns": patterns, "considerations": choices,
-    })
+    }, fallback)
+    if data["provider"] == LOCAL_SUMMARY_PROVIDER:
+        mode = "aggregates"
+        excerpts = {}
 
     def evidence(quotes, *, sentiment=None, below_cutoff=False):
         result = []
@@ -236,11 +268,14 @@ def pair_summary(left, right):
     if warnings:
         observations["compatibility"] = " ".join(warnings)
     choices = {key: CONSIDERATIONS[key] for key in ("coverage", "screening", "listing")}
-    selected, data = generate(
+    fallback = ComparisonSelection(
+        observations=list(observations)[:3], considerations=list(choices),
+    )
+    selected, data = select_summary(
         ComparisonSelection,
         "Select and prioritize up to three meaningful observations and considerations from the supplied options. "
         "Return the option keys only. If compatibility is available include it. Never rank product quality or infer fraud.",
-        {"observations": observations, "considerations": choices},
+        {"observations": observations, "considerations": choices}, fallback,
     )
     ordered = require_choices(selected.observations, observations) or [insight]
     if warnings and observations["compatibility"] not in ordered:
