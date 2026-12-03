@@ -8,6 +8,7 @@ import { errorMessage, request } from "@/lib/api";
 type Mode = "aggregates" | "review-excerpts" | "demo-excerpts";
 type Reference = { reviewId: string; excerpt: string };
 type Summary = {
+  provider?: string;
   model: string;
   generatedAt: string;
   mode: Mode;
@@ -41,8 +42,11 @@ function SummaryDetails({ summary }: { summary: Summary }) {
   ] as const;
   return <div className="space-y-4" data-testid="ai-summary-content">
     <p className="text-xs text-muted-foreground">
-      Gemini · {summary.model} · {new Date(summary.generatedAt).toLocaleString()}
+      {summary.provider ?? "Gemini"} · {summary.model} · {new Date(summary.generatedAt).toLocaleString()}
     </p>
+    {summary.provider === "ReviewTrust local fallback" && <p className="text-sm text-muted-foreground">
+      Gemini was unavailable. ReviewTrust generated this summary from the analysis metrics.
+    </p>}
     {summary.mode === "demo-excerpts" && <p className="text-sm text-muted-foreground">This summary uses synthetic demonstration reviews.</p>}
     {summary.overall && <div>
       <h3 className="font-semibold">Overall customer feedback</h3>
