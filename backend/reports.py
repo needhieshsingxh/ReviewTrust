@@ -47,7 +47,8 @@ def language_rows(coverage):
 
 
 def ai_summary_rows(summary):
-    rows = [("AI summary model", summary["model"]), ("AI summary generated (UTC)", summary["generatedAt"])]
+    rows = [("Summary source", summary.get("provider", "Gemini")), ("Summary model", summary["model"]),
+            ("Summary generated (UTC)", summary["generatedAt"])]
     for key, label in (
         ("overall", "Overall customer feedback"), ("highlights", "Supporting review references"),
         ("advantages", "Advantages"), ("disadvantages", "Disadvantages"), ("screening", "Screening context"),
@@ -63,7 +64,7 @@ def ai_summary_rows(summary):
 
 
 def ai_summary_paragraphs(summary, styles):
-    return [Paragraph("AI-generated review summary", styles["Heading2"]), *[
+    return [Paragraph("Review summary", styles["Heading2"]), *[
         Paragraph(f"<b>{escape(label)}</b> — {escape(value)}", styles["BodyText"])
         for label, value in ai_summary_rows(summary)
     ]]
