@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pymongo.errors import DuplicateKeyError
 
-from .ai import metadata, pair_summary, review_summary
+from .ai import LOCAL_SUMMARY_PROVIDER, metadata, pair_summary, review_summary
 from .auth import now, rate_limit
 
 
@@ -20,7 +20,9 @@ def lookup(owner, ids):
 
 
 def cached_summary(request, owner, ids):
-    record = cache(request).find_one(lookup(owner, ids), {"summary": 1})
+    record = cache(request).find_one({**lookup(owner, ids), "$or": [
+        {"expiresAt": {"$exists": False}}, {"expiresAt": {"$gt": now()}},
+    ]}, {"summary": 1})
     summary = record.get("summary") if record else None
     if summary and len(ids) == 2 and ids[0] > ids[1]:
         summary["observations"] = [
@@ -65,8 +67,13 @@ def create_summary(request, owner, items):
                      else pair_summary(*sorted(items, key=lambda item: item["id"])))
         if not analyses_exist(request, owner, ids):
             raise HTTPException(404, "At least one analysis was deleted.")
-        updated = collection.update_one(pending, {"$set": {"summary": generated},
-                                                  "$unset": {"reservation": "", "expiresAt": ""}})
+        fields = {"summary": generated}
+        unset = {"reservation": ""}
+        if generated["provider"] == LOCAL_SUMMARY_PROVIDER:
+            fields["expiresAt"] = now() + timedelta(minutes=5)
+        else:
+            unset["expiresAt"] = ""
+        updated = collection.update_one(pending, {"$set": fields, "$unset": unset})
         if not updated.matched_count:
             raise HTTPException(404, "At least one analysis was deleted or the summary request expired.")
         saved = cached_summary(request, owner, ids)
