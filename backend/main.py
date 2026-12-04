@@ -500,7 +500,11 @@ def select_live_provider(request, site):
     peer = request.client.host if request.client else None
     pilot = (site == "amazon.in" and selected != "enrichednow"
              and local_pilot_enabled(request.app.state.auth.origin, peer))
-    if not pilot and (selected == "enrichednow" or
+    if site == "myntra.com" and selected == "enrichednow":
+        raise AcquisitionError(503, "Myntra requires an Apify review task and auto or apify provider mode.")
+    if site == "aliexpress.com" and selected == "apify":
+        raise AcquisitionError(503, "AliExpress review retrieval uses EnrichedNow.")
+    if not pilot and MARKETPLACE_ADAPTERS[site].scraper and (selected == "enrichednow" or
                       (selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip())):
         settings = EnrichedSettings.from_env()
         if not settings.token:
@@ -511,6 +515,10 @@ def select_live_provider(request, site):
         raise AcquisitionError(503, "Apify is missing its backend API token.")
     if site == "flipkart.com" and not settings.flipkart_task:
         raise AcquisitionError(503, "Flipkart live retrieval requires APIFY_FLIPKART_TASK_ID for a configured review feed.")
+    if site == "myntra.com" and not settings.myntra_task:
+        raise AcquisitionError(503, "Myntra live retrieval requires APIFY_MYNTRA_TASK_ID for a configured review feed.")
+    if site == "aliexpress.com":
+        raise AcquisitionError(503, "AliExpress is missing its EnrichedNow API key.")
     return "Apify", settings
 
 
@@ -541,7 +549,7 @@ def historical_url_analysis(request: Request, owner: Owner, progress: LocalProgr
         product = resolve_product(request, owner, url)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
-    if product.site not in MARKETPLACE_ADAPTERS:
+    if product.site not in {"amazon.in", "flipkart.com"}:
         raise HTTPException(422, "Hosted historical lookup supports Amazon India and Flipkart product URLs.")
     root = os.environ.get("REVIEWTRUST_HISTORICAL_REVIEWS", "").strip()
     if not root:
@@ -685,7 +693,7 @@ def cancel_live_job(request: Request, owner: Owner, job_id: str):
     return live_status(request, owner, job_id)
 
 
-HistoryMarketplace = Literal["Amazon", "Flipkart", "Manual Input", "Uploaded CSV", "Demonstration"]
+HistoryMarketplace = Literal["Amazon", "Flipkart", "Myntra", "AliExpress", "Manual Input", "Uploaded CSV", "Demonstration"]
 
 
 @app.get("/api/analyses")

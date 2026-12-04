@@ -82,6 +82,7 @@ def enriched_sample_rows(retrieval):
         ("Usable reviews collected", retrieval["retrievedCount"]),
         ("Marketplace listing review count", retrieval.get("listingReviewCount")),
         ("Partial retrieval", "Yes" if retrieval["partial"] else "No"),
+        ("Provider reason", retrieval.get("providerReason")),
         ("Sample scope", retrieval["sampleScope"]),
     ]
 

@@ -126,5 +126,14 @@ export function comparisonUrl(raw: string, snapshot: boolean, local: boolean): {
     }
     return { input: { kind: snapshot ? "url" : "live-url", url }, key: `${host}:${pids[0]?.toUpperCase() || item.toUpperCase()}` };
   }
+  if (host === "myntra.com" || host === "aliexpress.com" || host === "m.aliexpress.com") {
+    const myntra = host === "myntra.com";
+    const id = parsed.pathname.match(myntra
+      ? /^\/(?:[A-Za-z0-9._%~-]+\/){1,6}([0-9]{4,12})\/buy\/?$/
+      : /^\/item\/([0-9]{8,20})\.html\/?$/)?.[1];
+    if (!id) throw new Error(myntra ? "Use a Myntra product URL ending in /<style-id>/buy."
+      : "Use an AliExpress product URL containing /item/<product-id>.html.");
+    return { input: { kind: snapshot ? "url" : "live-url", url }, key: `${myntra ? "myntra.com" : "aliexpress.com"}:${id}` };
+  }
   throw new Error(message);
 }

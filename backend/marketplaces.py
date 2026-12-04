@@ -6,7 +6,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class MarketplaceAdapter:
     label: str
-    scraper: str
+    scraper: str | None
     units: int
     short_links: tuple[tuple[str, str], ...]
 
@@ -20,6 +20,8 @@ MARKETPLACE_ADAPTERS = {
         "Flipkart", "flipkart.product", 1,
         (("dl.flipkart.com", r"/s/[A-Za-z0-9_-]+/?"),),
     ),
+    "myntra.com": MarketplaceAdapter("Myntra", None, 0, ()),
+    "aliexpress.com": MarketplaceAdapter("AliExpress", "aliexpress.reviews", 1, ()),
 }
 SHORT_LINKS = {
     host: (site, path)

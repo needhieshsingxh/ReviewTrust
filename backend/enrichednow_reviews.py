@@ -18,7 +18,7 @@ from .apify_reviews import (
 )
 from .intake import FLIPKART_ID, normalize_marketplace_url
 from .marketplaces import MARKETPLACE_ADAPTERS
-from .schemas import MAX_BATCH_TEXT, Review
+from .schemas import MAX_BATCH_TEXT, MAX_REVIEWS, Review
 
 API_ROOT = "https://api.enrichednow.com/v1/"
 MONTHLY_FREE_UNITS = 1000
@@ -59,13 +59,17 @@ class EnrichedPlan:
 
 def choose_enriched(settings, product):
     adapter = MARKETPLACE_ADAPTERS[product.site]
+    if adapter.scraper is None:
+        raise AcquisitionError(503, "EnrichedNow does not offer individual reviews for this marketplace.")
     if not settings.token:
         raise AcquisitionError(503, "Set ENRICHEDNOW_API_KEY in the backend environment.")
     if product.site == "amazon.in":
         return EnrichedPlan(adapter.scraper, settings.review_limit, adapter.units, {
             "asin": product.product_id, "marketplace": "in", "max_results": settings.review_limit,
         })
-    return EnrichedPlan(adapter.scraper, min(settings.review_limit, 5), adapter.units, {"url": product.url})
+    if product.site == "aliexpress.com":
+        return EnrichedPlan(adapter.scraper, 50, adapter.units, {"product_id": product.product_id, "page": 1})
+    return EnrichedPlan(adapter.scraper, MAX_REVIEWS, adapter.units, {"url": product.url})
 
 
 class EnrichedClient:
@@ -187,6 +191,8 @@ class EnrichedClient:
         if status == "unsupported":
             raise AcquisitionError(422, "EnrichedNow could not access a supported public product page for this URL.")
         if status in {"failed", "cancelled"}:
+            if reason in {"sign_in_required", "captcha", "blocked", "consent_wall"}:
+                raise AcquisitionError(422, "The marketplace restricted access to the reviews. Use another eligible source.")
             raise AcquisitionError(502, f"The EnrichedNow run ended with status {status}. Check provider run details.")
 
         try:
@@ -200,9 +206,13 @@ class EnrichedClient:
                 or "next_cursor" not in page or (cursor is not None and (not isinstance(cursor, str) or not cursor))
                 or (cursor is None and len(rows) != count) or (cursor is not None and len(rows) >= count)):
             raise AcquisitionError(502, "EnrichedNow returned expired or inconsistent records.", uncertain=True)
+        scope = ("One page of AliExpress product reviews. Product results may include several variants."
+                 if plan.reference == "aliexpress.reviews" else SCOPE)
+        if cursor is not None:
+            scope += " The analysis covers the first available page of provider records."
         return rows, {
             **progress, "partial": status == "partial" or cursor is not None, "providerRecordCount": count,
-            "providerFinishedAt": timestamp(run.get("finished_at")), "sampleScope": SCOPE,
+            "providerFinishedAt": timestamp(run.get("finished_at")), "sampleScope": scope,
         }
 
 
@@ -217,6 +227,8 @@ def timestamp(value):
 
 
 def matches_listing(row, product):
+    if product.site == "aliexpress.com":
+        return row.get("product_id") == product.product_id and nonnegative_int(row.get("page")) == 1
     url = row.get("url")
     if not isinstance(url, str):
         return False
@@ -240,10 +252,12 @@ def matches_listing(row, product):
 def normalize_records(rows, product, limit, finished_at):
     listings = [row for row in rows if isinstance(row, dict) and matches_listing(row, product)]
     amazon = product.site == "amazon.in"
-    if len(listings) > 1 and not amazon:
+    aliexpress = product.site == "aliexpress.com"
+    embedded = product.site == "flipkart.com"
+    if len(listings) > 1 and embedded:
         raise AcquisitionError(502, "EnrichedNow returned multiple matching Flipkart product records.")
     headline, listing = None, {}
-    if listings and not amazon:
+    if listings and embedded:
         row = listings[0]
         headline = optional_text(row.get("name"), 200)
         images = row.get("images")
@@ -254,7 +268,7 @@ def normalize_records(rows, product, limit, finished_at):
             "listingReviewCount": nonnegative_int(row.get("review_count")),
             "listingProductId": row["product_id"], "listingItemId": row["item_id"],
         }.items() if value is not None}
-    candidates = listings if amazon else (listings[0].get("reviews") if listings else [])
+    candidates = (listings[0].get("reviews") if listings else []) if embedded else listings
     if not isinstance(candidates, list):
         raise AcquisitionError(502, "EnrichedNow returned an invalid Flipkart review list.")
     reviews, sources, signatures, identities = [], {}, set(), set()
@@ -271,10 +285,10 @@ def normalize_records(rows, product, limit, finished_at):
         body = body.strip()
         if size + len(body) > MAX_BATCH_TEXT:
             continue
-        written = row.get("written" if amazon else "written_on")
+        written = row.get("written" if amazon else "date" if aliexpress else "written_on")
         date = review_date(written)
         title = optional_text(row.get("title"), 200)
-        identity = optional_text(row.get("review_id"), 160) if amazon else None
+        identity = optional_text(row.get("review_id"), 160) if not embedded else None
         normalized = " ".join(unicodedata.normalize("NFKC", body).casefold().split())
         signature = (normalized, int(stars), date, title)
         if (identity and identity in identities) or signature in signatures:
@@ -285,14 +299,17 @@ def normalize_records(rows, product, limit, finished_at):
         try:
             body.encode("utf-8")
             review = Review(review_id=review_id, review_text=body, rating=int(stars), review_date=date,
-                            product_id=product.product_id, helpful_votes=nonnegative_int(row.get("helpful_count")) if amazon else None,
+                            product_id=product.product_id,
+                            helpful_votes=nonnegative_int(row.get("helpful_count" if amazon else "helpful_votes")) if not embedded else None,
                             verified_purchase=badge if type(badge) is bool else None)
         except (ValidationError, UnicodeError):
             continue
         reviews.append(review)
         sources[review_id] = {key: value for key, value in {
             "title": title, "language": optional_text(row.get("language"), 40) if amazon else None,
-            "written": optional_text(written, 120), "fetchedAt": timestamp(row.get("fetched_at") if amazon else listings[0].get("fetched_at")),
+            "written": optional_text(written, 120),
+            "variant": optional_text(row.get("variant"), 200) if aliexpress else None,
+            "fetchedAt": timestamp(listings[0].get("fetched_at") if embedded else row.get("fetched_at")),
         }.items() if value is not None}
         size += len(body)
         signatures.add(signature)

@@ -167,6 +167,7 @@ export interface ReviewAcquisition {
   requestCostUsd: number | null;
   providerReviewRows?: number;
   providerStatus?: string;
+  providerReason?: string;
   providerUnits?: number;
   partial?: boolean;
   sampleScope?: string;

@@ -171,6 +171,21 @@ class ProviderTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 normalize_marketplace_url(url)
 
+    def test_myntra_uses_configured_review_task_and_validates_style_id(self):
+        url = "https://www.myntra.com/tops/brand/product/27950524/buy?tracking=1"
+        product = normalize_marketplace_url(url)
+        self.assertEqual(product.product_id, "27950524")
+        self.assertNotIn("tracking", product.url)
+        with patch.dict(os.environ, {**SETTINGS, "APIFY_MYNTRA_TASK_ID": "TestMyntraTask"}):
+            plan = choose_provider(ApifySettings.from_env(), product)
+        self.assertEqual(plan.endpoint, "actor-tasks/TestMyntraTask/runs")
+        self.assertEqual(plan.actor_input["productId"], product.product_id)
+        reviews, _, _ = normalize_reviews([
+            {"productId": product.product_id, "reviewId": "m1", "reviewText": "Well made and comfortable.", "rating": 4},
+            {"productId": "27950525", "reviewId": "m2", "reviewText": "Text for a different style.", "rating": 5},
+        ], product, plan.limit)
+        self.assertEqual(len(reviews), 1)
+
     def test_actor_contract_caps_provenance_and_normalization(self):
         transport = FakeTransport()
         updates = []

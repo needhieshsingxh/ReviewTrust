@@ -83,10 +83,12 @@ function AnalyzeContent() {
   }, [activeTab]);
   useEffect(() => setAllowExternalTranslation(false), [activeTab, csvFile, manualReviews]);
 
-  const hostname = URL.canParse(productUrl.trim()) ? new URL(productUrl.trim()).hostname.replace(/^www\./, "") : "";
+  const hostname = URL.canParse(productUrl.trim())
+    ? new URL(productUrl.trim()).hostname.replace(/^www\./, "").replace(/^m\.aliexpress\.com$/, "aliexpress.com") : "";
   const marketplace = urlSources?.marketplaces.find((item) => item.site === hostname || item.shortHosts.includes(hostname));
   const marketplaceLabel = marketplace?.label ?? (hostname === "amazon.com" ? "Amazon.com" : undefined);
-  const historicalAvailable = urlSources?.historical && (!hostname || Boolean(marketplace));
+  const historicalAvailable = urlSources?.historical
+    && (!hostname || marketplace?.site === "amazon.in" || marketplace?.site === "flipkart.com");
   const defaultSource = archiveAvailable && (!hostname || hostname === "amazon.com") ? "archive"
     : marketplace?.live ? "live" : historicalAvailable ? "historical" : "csv";
   const urlSource = urlSourceChoice ?? defaultSource;
@@ -580,7 +582,7 @@ function AnalyzeContent() {
               onChange={(event) => { setUrlSource(event.target.value); setFormError(null); }}
               className="mt-1 block min-h-11 max-w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
               {archiveAvailable && <option value="archive">Historical Amazon.com research archive</option>}
-              {urlSources?.historical && <option value="historical">Automatic historical lookup</option>}
+              {(historicalAvailable || urlSource === "historical") && <option value="historical">Automatic historical lookup</option>}
               <option value="live">Automatic live retrieval</option>
               <option value="csv">Authorized CSV</option>
               <option value="snapshot">Configured snapshot</option>

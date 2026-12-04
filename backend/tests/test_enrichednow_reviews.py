@@ -103,7 +103,26 @@ class ContractTests(unittest.TestCase):
         amazon = choose_enriched(settings, normalize_marketplace_url(AMAZON))
         flipkart = choose_enriched(settings, normalize_marketplace_url(FLIPKART))
         self.assertEqual((amazon.limit, amazon.provider_input["max_results"], amazon.run_units), (50, 50, 5))
-        self.assertEqual((flipkart.limit, flipkart.run_units), (5, 1))
+        self.assertEqual((flipkart.limit, flipkart.run_units), (300, 1))
+
+    def test_aliexpress_preserves_original_review_and_checks_page_and_product(self):
+        product = normalize_marketplace_url("https://m.aliexpress.com/item/1005006882938593.html")
+        with patch.dict(os.environ, SETTINGS):
+            plan = choose_enriched(EnrichedSettings.from_env(), product)
+        self.assertEqual((plan.reference, plan.limit, plan.run_units), ("aliexpress.reviews", 50, 1))
+        self.assertEqual(plan.provider_input, {"product_id": product.product_id, "page": 1})
+        row = {"product_id": product.product_id, "page": 1, "review_id": "case-one", "rating": 4,
+               "text": "El producto funciona muy bien.", "translated_text": "The product works very well.",
+               "date": "2025-01-10", "variant": "Color:Blue", "helpful_votes": 2}
+        reviews, _, source, detail = normalize_records(
+            [row, row, {**row, "page": 2}, {**row, "product_id": "1005006882938594"},
+             {**row, "review_id": "no-text", "text": None}], product, plan.limit, STAMP,
+        )
+        self.assertEqual(len(reviews), 1)
+        self.assertEqual(reviews[0].review_text, row["text"])
+        self.assertEqual(reviews[0].helpful_votes, 2)
+        self.assertEqual(detail[reviews[0].review_id]["variant"], "Color:Blue")
+        self.assertEqual(source["retrievedAtSource"], "run-completed")
 
     def collect(self, transport, url=AMAZON):
         with patch.dict(os.environ, SETTINGS):
@@ -228,7 +247,9 @@ class LiveEndpointTests(unittest.TestCase):
         with patch("backend.acquisition_jobs.EnrichedClient") as provider:
             sources = "/api/analyze/url/sources"
             for headers in (self.owner, self.other):
-                self.assertTrue(all(source["live"] for source in self.client.get(sources, headers=headers).json()["marketplaces"]))
+                advertised = self.client.get(sources, headers=headers).json()["marketplaces"]
+                self.assertEqual({source["site"] for source in advertised if source["live"]},
+                                 {"amazon.in", "flipkart.com", "aliexpress.com"})
             with patch.dict(os.environ, {"REVIEWTRUST_LIVE_RETRIEVAL_ENABLED": "false"}):
                 self.assertTrue(all(not source["live"] for source in self.client.get(sources, headers=self.owner).json()["marketplaces"]))
                 for url in (AMAZON, FLIPKART):
@@ -249,7 +270,7 @@ class LiveEndpointTests(unittest.TestCase):
                 response = self.start(url)
                 self.assertEqual(response.status_code, 202, response.text)
                 self.assertEqual(response.json()["provider"], "EnrichedNow")
-                self.assertEqual(response.json()["reviewLimit"], 5)
+                self.assertEqual(response.json()["reviewLimit"], 5 if url == AMAZON else 300)
                 job = response.json()["id"]
                 ids.append(job)
                 endpoint = f"/api/marketplace/jobs/{job}"

@@ -138,7 +138,7 @@ cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduce
 | `REVIEWTRUST_LIVE_RETRIEVAL_ENABLED` | `false` | Enables live product URL retrieval using the configured provider |
 | `REVIEWTRUST_LIVE_PROVIDER` | `auto` | Prefer EnrichedNow when its key is configured. Set `enrichednow` or `apify` to choose only that provider |
 | `ENRICHEDNOW_API_KEY` | Unset | Server-only EnrichedNow API key |
-| `ENRICHEDNOW_REVIEW_LIMIT` | `5` | Requested Amazon India review limit, from 1 to 50. Flipkart's initial analysis stays capped at five |
+| `ENRICHEDNOW_REVIEW_LIMIT` | `5` | Requested Amazon India review limit, from 1 to 50. Flipkart uses all usable embedded reviews within application limits and AliExpress uses one page of up to 50 |
 | `ENRICHEDNOW_DAILY_UNITS` | `50` | Deployment-wide UTC-day reservations in MongoDB, from 1 to 50, with an additional 1,000-unit UTC-month cap. Amazon India reserves 5 units and Flipkart 1 unit per run |
 | `ENRICHEDNOW_RUN_TIMEOUT_SECONDS` | `120` | Deadline for provider requests and polling, 75 to 300 seconds |
 | `APIFY_API_TOKEN` | Unset | Server-only Apify API token with access to the selected Actor or task and its outputs |
@@ -148,6 +148,7 @@ cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduce
 | `APIFY_LOCAL_PILOT_COMPLETED_ASIN` | Unset | Binds the optional completed run to one Amazon India product. Other ASINs follow the normal bounded pilot |
 | `APIFY_AMAZON_TASK_ID` | Unset | Optional licensed Amazon India task, in place of the pinned public Actor |
 | `APIFY_FLIPKART_TASK_ID` | Unset | Licensed Flipkart feed task required for automatic Flipkart analysis |
+| `APIFY_MYNTRA_TASK_ID` | Unset | Myntra task for an authorized feed using the existing Apify review task contract |
 | `APIFY_REVIEW_LIMIT` | `5` | Maximum review rows per product, capped at five |
 | `APIFY_MAX_RUN_USD` | `0.50` | Per-run Apify charge limit sent with each Actor or task start |
 | `APIFY_DAILY_BUDGET_USD` | `2.00` | Application reservations per UTC day, shared by deployments using this MongoDB database |
@@ -175,6 +176,8 @@ EnrichedNow's terms leave upstream content rights with the source. The two publi
 Set `REVIEWTRUST_LIVE_RETRIEVAL_ENABLED=true` to make live retrieval available to signed-in users for supported product URLs. The switch controls technical availability. Data collection and reuse remain subject to the source's terms and applicable rights. In `auto` mode, ReviewTrust prefers EnrichedNow when its API key is configured. Explicit `enrichednow` and `apify` modes are available. The Amazon model at cutoff 49 and MongoDB readiness remain runtime prerequisites.
 
 For free-only use, keep automatic top-up off in EnrichedNow Billing. ReviewTrust stops before starting a run unless the provider reports the 1,000-unit allowance, enough remaining units for the request and zero top-up units. The key's usage headers do not report whether automatic top-up is enabled.
+
+AliExpress uses one `aliexpress.reviews` page per analysis. It checks the product ID and page number, requires original review text with an individual rating, and uses ReviewTrust's existing language processing. Results can combine variants of one listing. Myntra needs `APIFY_MYNTRA_TASK_ID` and `auto` or `apify` provider mode. EnrichedNow's Myntra product response contains listing ratings and counts but does not provide individual reviews.
 
 For an authorized smoke test, check the provider's runs summary and available monthly units first. Submit one approved URL per marketplace using **Automatic live retrieval**. The backend reserves 5 units for Amazon India and 1 for Flipkart, validates the declared scraper version and unit price before submission, and reuses the idempotency key if the start times out. Its default provider deadline is 120 seconds. The reservation remains on the UTC-day ledger after an uncertain start. Check the provider run and usage ledger before retrying. [Run and idempotency API](https://docs.enrichednow.com/running-a-scraper/) · [Amazon scraper](https://docs.enrichednow.com/scrapers/amazon.reviews/) · [Flipkart scraper](https://docs.enrichednow.com/scrapers/flipkart.product/)
 

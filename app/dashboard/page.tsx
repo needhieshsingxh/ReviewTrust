@@ -265,7 +265,13 @@ function DashboardContent({ requestedId }: { requestedId: string | null }) {
             <p>Collected on {new Date(reviewAcquisition.providerFinishedAt).toLocaleString()}</p>
           )}
           {reviewAcquisition.sampleScope && <p className="font-medium">{reviewAcquisition.sampleScope}</p>}
-          {reviewAcquisition.partial && <p role="status" className="font-medium">Partial retrieval. Analysis covers the available sample.</p>}
+          {reviewAcquisition.partial && (
+            <p role="status" className="font-medium">
+              {reviewAcquisition.providerReason === "layout_not_recognised"
+                ? "Partial retrieval. The provider could only read part of the review section. Scores reflect the usable reviews shown here."
+                : "Partial retrieval. Scores reflect the usable reviews shown here."}
+            </p>
+          )}
           {(reviewAcquisition.listingRating !== undefined || reviewAcquisition.listingRatingCount !== undefined || reviewAcquisition.listingReviewCount !== undefined || reviewAcquisition.listingPrice) && (
             <p className="text-muted-foreground">
               Marketplace listing

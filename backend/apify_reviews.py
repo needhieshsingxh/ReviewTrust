@@ -83,6 +83,7 @@ class ApifySettings:
     cache_seconds: int
     amazon_task: str | None
     flipkart_task: str | None
+    myntra_task: str | None = None
     local_pilot: bool = False
     pilot_source_basis: str = field(default="", repr=False)
     completed_run_id: str | None = field(default=None, repr=False)
@@ -96,7 +97,7 @@ class ApifySettings:
     def from_env(cls, *, local_pilot=False):
         try:
             tasks = [os.environ.get(key, "").strip() or None for key in (
-                "APIFY_AMAZON_TASK_ID", "APIFY_FLIPKART_TASK_ID",
+                "APIFY_AMAZON_TASK_ID", "APIFY_FLIPKART_TASK_ID", "APIFY_MYNTRA_TASK_ID",
             )]
             if any(task and not APIFY_ID.fullmatch(task) for task in tasks):
                 raise ValueError("Configure licensed Apify tasks by their task ID.")
@@ -120,6 +121,7 @@ class ApifySettings:
                 cache_seconds=0 if local_pilot else cache_seconds,
                 amazon_task=tasks[0],
                 flipkart_task=tasks[1],
+                myntra_task=tasks[2],
                 local_pilot=local_pilot,
                 pilot_source_basis=os.environ.get("APIFY_LOCAL_PILOT_SOURCE_BASIS", "").strip() if local_pilot else "",
                 completed_run_id=completed or None,
@@ -139,11 +141,11 @@ class ProviderPlan:
 
 
 def choose_provider(settings, product):
-    if product.site not in {"amazon.in", "flipkart.com"}:
+    if product.site not in {"amazon.in", "flipkart.com", "myntra.com"}:
         raise AcquisitionError(422, "Live retrieval supports Amazon India and Flipkart. Use a product link from either marketplace.")
     if not settings.token:
         raise AcquisitionError(503, "Live retrieval requires APIFY_API_TOKEN in the backend environment.")
-    site = "amazon-in" if product.site == "amazon.in" else "flipkart"
+    site = {"amazon.in": "amazon-in", "flipkart.com": "flipkart", "myntra.com": "myntra"}[product.site]
     if settings.local_pilot:
         if site == "flipkart":
             raise AcquisitionError(503, "No permitted public Flipkart Actor is configured for the local pilot. "
@@ -156,7 +158,7 @@ def choose_provider(settings, product):
                          "maxPages": 1, "requestTimeoutMs": 20000, "requestDelayMs": 1000,
                          "proxyConfiguration": {"useApifyProxy": False}, "redactReviewerIdentity": True},
         )
-    task = settings.amazon_task if site == "amazon-in" else settings.flipkart_task
+    task = {"amazon-in": settings.amazon_task, "flipkart": settings.flipkart_task, "myntra": settings.myntra_task}[site]
     if task:
         return ProviderPlan(
             reference=f"Apify {product.marketplace} task {task}", endpoint=f"actor-tasks/{task}/runs",
@@ -169,6 +171,8 @@ def choose_provider(settings, product):
             503, "Flipkart live retrieval requires APIFY_FLIPKART_TASK_ID for a configured review feed. "
             "The public Actor uses a review-list route restricted by Flipkart.",
         )
+    if site == "myntra":
+        raise AcquisitionError(503, "Myntra review retrieval requires a configured Apify review task.")
     limit = settings.review_limit
     return ProviderPlan(
         reference=AMAZON_ACTOR.replace("~", "/"), endpoint=f"actors/{AMAZON_ACTOR}/runs",

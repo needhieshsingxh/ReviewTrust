@@ -76,7 +76,7 @@ class MarketplaceProduct:
 
 
 def marketplace_url_parts(raw_url):
-    message = "Enter a full HTTPS Amazon or Flipkart product URL."
+    message = "Enter a full HTTPS link to a supported product."
     if len(raw_url) > 2048 or re.search(r"[\x00-\x20\x7f\\]", raw_url):
         raise ValueError(message)
     try:
@@ -114,7 +114,19 @@ def normalize_marketplace_url(raw_url):
         if pid:
             canonical += "?" + urlencode({"pid": pid})
         return MarketplaceProduct("Flipkart", pid or item.upper(), canonical, "flipkart.com", item.upper())
-    raise ValueError("Enter a full HTTPS Amazon or Flipkart product URL.")
+    if host in {"myntra.com", "www.myntra.com"}:
+        match = re.fullmatch(r"(/(?:[A-Za-z0-9._%~-]+/){1,6}([0-9]{4,12})/buy)/?", url.path)
+        if match:
+            return MarketplaceProduct("Myntra", match[2], f"https://www.myntra.com{match[1]}", "myntra.com", match[2])
+        raise ValueError("Use a Myntra product URL ending in /<style-id>/buy.")
+    if host in {"aliexpress.com", "www.aliexpress.com", "m.aliexpress.com"}:
+        match = re.fullmatch(r"/item/([0-9]{8,20})\.html/?", url.path)
+        if match:
+            ident = match[1]
+            return MarketplaceProduct("AliExpress", ident, f"https://www.aliexpress.com/item/{ident}.html",
+                                      "aliexpress.com", ident)
+        raise ValueError("Use an AliExpress product URL containing /item/<product-id>.html.")
+    raise ValueError("Enter a full HTTPS link to a supported product.")
 
 
 def resolve_marketplace_url(raw_url, *, before_redirect=lambda: None, transport=None):
