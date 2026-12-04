@@ -21,9 +21,10 @@ import {
   LoaderCircle,
 } from "lucide-react";
 
-const MARKETPLACE_LABELS: Readonly<Record<string, string>> = {
-  "amazon.in": "Amazon India", "amazon.com": "Amazon.com", "flipkart.com": "Flipkart",
-};
+interface UrlSources {
+  historical: boolean;
+  marketplaces: { site: string; label: string; shortHosts: string[]; live: boolean; operatorPilot: boolean }[];
+}
 
 const REVIEW_CSV_TEMPLATE = "data:text/csv;charset=utf-8,review_text%2Crating%2Cproduct_id%0D%0A";
 
@@ -51,6 +52,7 @@ function AnalyzeContent() {
   const [urlFileError, setUrlFileError] = useState<string | null>(null);
   const [urlSourceChoice, setUrlSource] = useState<string>();
   const [archiveAvailable, setArchiveAvailable] = useState(false);
+  const [urlSources, setUrlSources] = useState<UrlSources>();
   const [formError, setFormError] = useState<string | null>(null);
   const [externalAvailable, setExternalAvailable] = useState(false);
   const [allowExternalTranslation, setAllowExternalTranslation] = useState(false);
@@ -60,6 +62,14 @@ function AnalyzeContent() {
 
   useEffect(() => {
     setArchiveAvailable(["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname));
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void request("analyze/url/sources", { signal: controller.signal }, false)
+      .then((response) => response.json())
+      .then((result) => { if (!controller.signal.aborted) setUrlSources(result); })
+      .catch(() => { if (!controller.signal.aborted) setUrlSources({ historical: false, marketplaces: [] }); });
+    return () => controller.abort();
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -73,9 +83,12 @@ function AnalyzeContent() {
   }, [activeTab]);
   useEffect(() => setAllowExternalTranslation(false), [activeTab, csvFile, manualReviews]);
 
-  const hostname = URL.canParse(productUrl) ? new URL(productUrl).hostname.replace(/^www\./, "") : "";
-  const marketplaceLabel = Object.hasOwn(MARKETPLACE_LABELS, hostname) ? MARKETPLACE_LABELS[hostname] : undefined;
-  const defaultSource = archiveAvailable && (!hostname || hostname === "amazon.com") ? "archive" : "csv";
+  const hostname = URL.canParse(productUrl.trim()) ? new URL(productUrl.trim()).hostname.replace(/^www\./, "") : "";
+  const marketplace = urlSources?.marketplaces.find((item) => item.site === hostname || item.shortHosts.includes(hostname));
+  const marketplaceLabel = marketplace?.label ?? (hostname === "amazon.com" ? "Amazon.com" : undefined);
+  const historicalAvailable = urlSources?.historical && (!hostname || Boolean(marketplace));
+  const defaultSource = archiveAvailable && (!hostname || hostname === "amazon.com") ? "archive"
+    : marketplace?.live ? "live" : historicalAvailable ? "historical" : "csv";
   const urlSource = urlSourceChoice ?? defaultSource;
 
   useEffect(() => {
@@ -536,6 +549,7 @@ function AnalyzeContent() {
           event.preventDefault();
           if (urlSource === "live") launch({ kind: "live-url", url: productUrl });
           else if (urlSource === "archive") launch({ kind: "archive-url", url: productUrl });
+          else if (urlSource === "historical") launch({ kind: "historical-url", url: productUrl });
           else if (urlSource === "csv" && !urlFile) setFormError("Choose an authorized CSV to submit.");
           else launch({ kind: "url", url: productUrl, file: urlSource === "csv" ? urlFile : undefined });
         }}>
@@ -544,8 +558,10 @@ function AnalyzeContent() {
             <p className="text-sm text-muted-foreground mt-1" id="product-source-description">
               {urlSource === "archive"
                 ? "Match an Amazon.com product to dated reviews in the historical research archive."
+                : urlSource === "historical"
+                ? "Find dated reviews from the installed licensed dataset for this exact product or variant."
                 : urlSource === "live"
-                ? "Live retrieval requires a configured review feed with permission for the marketplace."
+                ? "Retrieve a current product-page sample from an authorized review feed."
                 : urlSource === "csv" ? "Attach a permitted review export for this product."
                 : "Look up a permitted snapshot installed by the operator."}
             </p>
@@ -564,7 +580,8 @@ function AnalyzeContent() {
               onChange={(event) => { setUrlSource(event.target.value); setFormError(null); }}
               className="mt-1 block min-h-11 max-w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
               {archiveAvailable && <option value="archive">Historical Amazon.com research archive</option>}
-              <option value="live">Automatic live retrieval</option>
+              {urlSources?.historical && <option value="historical">Automatic historical lookup</option>}
+              <option value="live">{marketplace?.operatorPilot ? "Operator live retrieval" : "Automatic live retrieval"}</option>
               <option value="csv">Authorized CSV</option>
               <option value="snapshot">Configured snapshot</option>
             </select>

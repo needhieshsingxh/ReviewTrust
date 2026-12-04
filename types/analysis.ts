@@ -180,6 +180,7 @@ export interface ReviewAcquisition {
 export interface ReviewArchive {
   sourceName: string;
   sourceUrl: string;
+  licenseUrl?: string;
   release: string;
   collectionPeriod: string;
   datasetChecksum: string;

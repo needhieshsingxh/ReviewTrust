@@ -6,6 +6,7 @@ export type AnalysisInput =
   | { kind: "csv"; file: File; allowExternalTranslation?: boolean }
   | { kind: "url"; url: string; file?: File }
   | { kind: "live-url"; url: string }
+  | { kind: "historical-url"; url: string }
   | { kind: "archive-url"; url: string }
   | { kind: "demo" };
 
@@ -209,7 +210,7 @@ export function retrievalMessage(progress: AnalysisProgress) {
     case "cached": return `Loaded ${progress.retrievedCount} reviews from a recent authorized retrieval.`;
     case "screening": return `Screening ${progress.retrievedCount} usable reviews and saving the result.`;
     case "validating": return "Checking the review input.";
-    case "archive-lookup": return "Finding the product in the local historical archive.";
+    case "archive-lookup": return "Finding historical reviews for this exact product.";
     case "detecting": return "Detecting review languages.";
     case "translating": return "Translating eligible reviews into English before screening.";
     case "screening-model": return "Running the English screening model and calculating review indicators.";
@@ -276,11 +277,11 @@ export async function submitAnalysis(input: AnalysisInput, onProgress?: (progres
     init.body = JSON.stringify({ allowExternalTranslation: input.allowExternalTranslation ?? false, reviews: input.reviews.map((review) => ({
       ...review, review_date: review.review_date || undefined, reviewer_id: review.reviewer_id?.trim() || undefined,
     })) });
-  } else if (input.kind === "csv" || input.kind === "url" || input.kind === "archive-url") {
+  } else if (input.kind === "csv" || "url" in input) {
     const form = new FormData();
     if (input.kind !== "csv") form.append("url", input.url);
     if (input.kind === "csv" && input.allowExternalTranslation) form.append("allowExternalTranslation", "true");
-    if (input.kind !== "archive-url" && input.file) form.append("file", input.file);
+    if ("file" in input && input.file) form.append("file", input.file);
     init.body = form;
   }
   const stage = new AbortController();
@@ -307,7 +308,9 @@ export async function submitAnalysis(input: AnalysisInput, onProgress?: (progres
     timer = window.setTimeout(poll, 700);
   }
   try {
-    const response = await request(input.kind === "archive-url" ? "analyze/url/archive" : `analyze/${input.kind}`, init);
+    const paths = { "archive-url": "analyze/url/archive", "historical-url": "analyze/url/historical" };
+    const path = input.kind === "archive-url" || input.kind === "historical-url" ? paths[input.kind] : `analyze/${input.kind}`;
+    const response = await request(path, init);
     return mapAnalysis(await response.json() as ApiAnalysisResult);
   } finally {
     signal?.removeEventListener("abort", stopStage);

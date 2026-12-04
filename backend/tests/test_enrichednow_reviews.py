@@ -3,7 +3,6 @@
 import json
 import os
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,7 +14,7 @@ from backend.apify_reviews import AcquisitionError
 from backend.enrichednow_reviews import EnrichedClient, EnrichedSettings, choose_enriched, normalize_records
 from backend.intake import normalize_marketplace_url
 from backend.main import app
-from backend.tests.auth_support import ORIGIN, register
+from backend.tests.auth_support import ORIGIN, ensure_test_bundle, register
 
 AMAZON = "https://www.amazon.in/dp/B08N5WRWNW"
 FLIPKART = "https://www.flipkart.com/fixture-table/p/itm12345678?pid=KIT123456789"
@@ -23,7 +22,6 @@ TOKEN = "enriched-test-token"
 STAMP = "2025-01-12T09:10:24Z"
 ID = "run_0123456789abcdef01234567"
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
-AMAZON_MODEL = Path(__file__).resolve().parents[1] / "artifacts" / "amazon-model.joblib"
 SETTINGS = {
     "ENRICHEDNOW_API_KEY": TOKEN, "ENRICHEDNOW_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart",
     "REVIEWTRUST_LIVE_PROVIDER": "auto", "ENRICHEDNOW_DAILY_UNITS": "6",
@@ -161,8 +159,8 @@ class ContractTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    MONGO_URI and AMAZON_MODEL.is_file(),
-    "Asset-dependent local test: install the Amazon model and set REVIEWTRUST_TEST_MONGO_URI.",
+    MONGO_URI,
+    "Set REVIEWTRUST_TEST_MONGO_URI for the operator pilot API tests.",
 )
 class LiveEndpointTests(unittest.TestCase):
     def setUp(self):
@@ -176,11 +174,35 @@ class LiveEndpointTests(unittest.TestCase):
             "REVIEWTRUST_PUBLIC_ORIGIN": ORIGIN, "REVIEWTRUST_MODEL": "",
         }))
         self.client = self.enterContext(TestClient(app))
-        _, self.owner = register(self.client, "EnrichedOwner")
+        self.enterContext(ensure_test_bundle(app, amazon_cutoff=True))
+        operator, self.owner = register(self.client, "EnrichedOwner")
         _, self.other = register(self.client, "EnrichedOther")
+        self.enterContext(patch.dict(os.environ, {
+            "ENRICHEDNOW_PILOT_ACCOUNT_IDS": operator["id"],
+            "ENRICHEDNOW_PILOT_PRODUCT_URLS": f"{AMAZON},{FLIPKART}",
+        }))
 
     def start(self, url):
         return self.client.post("/api/analyze/url/live", data={"url": url}, headers=self.owner)
+
+    def test_operator_and_exact_product_are_required_before_reservation(self):
+        with patch("backend.acquisition_jobs.EnrichedClient") as provider:
+            sources = "/api/analyze/url/sources"
+            self.assertTrue(all(source["live"] and source["operatorPilot"]
+                                for source in self.client.get(sources, headers=self.owner).json()["marketplaces"]))
+            self.assertTrue(all(not source["live"]
+                                for source in self.client.get(sources, headers=self.other).json()["marketplaces"]))
+            denied = self.client.post("/api/analyze/url/live", data={"url": AMAZON}, headers=self.other)
+            self.assertEqual(denied.status_code, 403)
+            for url in (AMAZON.replace("B08N5WRWNW", "B000000009"),
+                        FLIPKART.replace("KIT123456789", "KIT123456790"),
+                        FLIPKART.split("?")[0]):
+                self.assertEqual(self.start(url).status_code, 403)
+            with patch.dict(os.environ, {"ENRICHEDNOW_REVIEW_LIMIT": "6"}):
+                self.assertEqual(self.start(AMAZON).status_code, 503)
+            provider.assert_not_called()
+        self.assertEqual(self.db.marketplace_jobs.count_documents({}), 0)
+        self.assertEqual(self.db.marketplace_budget.count_documents({}), 0)
 
     def test_authorization_precedes_provider_contact_or_charge(self):
         with patch.dict(os.environ, {"ENRICHEDNOW_AUTHORIZED_MARKETPLACES": "", "APIFY_AUTHORIZED_MARKETPLACES": ""}), \
@@ -193,7 +215,7 @@ class LiveEndpointTests(unittest.TestCase):
         self.assertEqual(self.db.marketplace_jobs.count_documents({}), 0)
         self.assertEqual(self.db.marketplace_budget.count_documents({}), 0)
 
-    def test_two_simulated_runs_with_private_reports_and_real_screening(self):
+    def test_two_simulated_runs_reach_private_screening_and_reports(self):
         transport = Transport()
         with patch("backend.acquisition_jobs.EnrichedClient", side_effect=lambda token: EnrichedClient(
             token, transport=httpx.MockTransport(transport),
@@ -203,6 +225,7 @@ class LiveEndpointTests(unittest.TestCase):
                 response = self.start(url)
                 self.assertEqual(response.status_code, 202, response.text)
                 self.assertEqual(response.json()["provider"], "EnrichedNow")
+                self.assertEqual(response.json()["reviewLimit"], 5)
                 job = response.json()["id"]
                 ids.append(job)
                 endpoint = f"/api/marketplace/jobs/{job}"

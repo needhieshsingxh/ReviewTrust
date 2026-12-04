@@ -223,7 +223,7 @@ function DashboardContent({ requestedId }: { requestedId: string | null }) {
 
       {reviewArchive && (
         <section className="rounded-lg border border-border bg-card p-4 space-y-1 text-sm">
-          <h2 className="font-semibold">Historical Amazon.com review analysis</h2>
+          <h2 className="font-semibold">{reviewArchive.licenseUrl ? "Historical review analysis" : "Historical Amazon.com review analysis"}</h2>
           <p className="text-muted-foreground">
             {analysisResult.languageCoverage?.received ?? totalReviews} reviews sampled from {reviewArchive.archivedReviewCount.toLocaleString()} usable archived reviews.
             {" "}Sample review dates {reviewArchive.reviewDateFrom} to {reviewArchive.reviewDateThrough}.
@@ -231,11 +231,18 @@ function DashboardContent({ requestedId }: { requestedId: string | null }) {
           <p className="text-muted-foreground">
             Collection {reviewArchive.collectionPeriod} · Published {reviewArchive.release}
           </p>
-          <p className="text-muted-foreground">Aggregate research results. Some reviews may overlap model training data.</p>
+          <p className="text-muted-foreground">{reviewArchive.licenseUrl
+            ? "Aggregate results for a dated sample."
+            : "Aggregate research results. Some reviews may overlap model training data."}</p>
           <div className="flex flex-wrap gap-3">
             <a className="font-medium text-primary underline" href={reviewArchive.sourceUrl} target="_blank" rel="noreferrer">
               {reviewArchive.sourceName}
             </a>
+            {reviewArchive.licenseUrl && (
+              <a className="font-medium text-primary underline" href={reviewArchive.licenseUrl} target="_blank" rel="noreferrer">
+                Source license
+              </a>
+            )}
             <a className="font-medium text-primary underline" href={reviewArchive.productUrl} target="_blank" rel="noreferrer">
               Open product URL
             </a>
@@ -245,7 +252,8 @@ function DashboardContent({ requestedId }: { requestedId: string | null }) {
 
       {reviewAcquisition && (
         <section className="rounded-lg border border-border bg-card p-4 space-y-1 text-sm">
-          <h2 className="font-semibold">Marketplace retrieval</h2>
+          <h2 className="font-semibold">{reviewAcquisition.acquisitionMode === "completed-run" || reviewAcquisition.cacheHit
+            ? "Previous marketplace retrieval" : "Live marketplace retrieval"}</h2>
           <p className="text-muted-foreground">
             {reviewAcquisition.retrievedCount} usable reviews from {reviewAcquisition.providerReviewRows ?? reviewAcquisition.providerRows} review rows ·
             {" "}{reviewAcquisition.provider} · {reviewAcquisition.acquisitionMode === "completed-run" && "Read from completed run on "}

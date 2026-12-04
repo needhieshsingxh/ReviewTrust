@@ -17,10 +17,10 @@ from .apify_reviews import (
     number, optional_text, review_date,
 )
 from .intake import FLIPKART_ID, normalize_marketplace_url
+from .marketplaces import MARKETPLACE_ADAPTERS
 from .schemas import MAX_BATCH_TEXT, Review
 
 API_ROOT = "https://api.enrichednow.com/v1/"
-SCRAPERS = {"amazon.in": ("amazon-in", "amazon.reviews", 5), "flipkart.com": ("flipkart", "flipkart.product", 1)}
 RUN_ID = re.compile(r"run_[a-f0-9]{24}")
 REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
 ACTIVE = {"queued", "running"}
@@ -42,8 +42,8 @@ class EnrichedSettings:
         try:
             return cls(
                 os.environ.get("ENRICHEDNOW_API_KEY", "").strip(), sites,
-                env_int("ENRICHEDNOW_REVIEW_LIMIT", 5, 1, 50),
-                env_int("ENRICHEDNOW_DAILY_UNITS", 10, 1, 10000),
+                env_int("ENRICHEDNOW_REVIEW_LIMIT", 5, 1, 5),
+                env_int("ENRICHEDNOW_DAILY_UNITS", 10, 1, 10),
                 env_int("ENRICHEDNOW_RUN_TIMEOUT_SECONDS", 120, 75, 300),
             )
         except ValueError as error:
@@ -53,9 +53,23 @@ class EnrichedSettings:
 def configured_sites():
     sites = frozenset(value.strip().lower() for value in
                       os.environ.get("ENRICHEDNOW_AUTHORIZED_MARKETPLACES", "").split(",") if value.strip())
-    if not sites <= {"amazon-in", "flipkart"}:
+    if not sites <= {adapter.authorization_key for adapter in MARKETPLACE_ADAPTERS.values()}:
         raise AcquisitionError(503, "Use amazon-in and/or flipkart in ENRICHEDNOW_AUTHORIZED_MARKETPLACES.")
     return sites
+
+
+def pilot_products(owner):
+    account_ids = {value.strip() for value in os.environ.get("ENRICHEDNOW_PILOT_ACCOUNT_IDS", "").split(",")}
+    if owner.removeprefix("account:") not in account_ids or not owner.startswith("account:"):
+        return frozenset()
+    try:
+        products = [normalize_marketplace_url(url.strip()) for url in
+                    os.environ.get("ENRICHEDNOW_PILOT_PRODUCT_URLS", "").split(",") if url.strip()]
+        if any(product.site not in MARKETPLACE_ADAPTERS for product in products):
+            raise ValueError("Unsupported pilot marketplace")
+    except ValueError as error:
+        raise AcquisitionError(503, "The operator pilot product list is invalid.") from error
+    return frozenset((product.site, product.item_id, product.product_id) for product in products)
 
 
 @dataclass(frozen=True)
@@ -67,7 +81,8 @@ class EnrichedPlan:
 
 
 def choose_enriched(settings, product):
-    site, scraper, units = SCRAPERS[product.site]
+    adapter = MARKETPLACE_ADAPTERS[product.site]
+    site = adapter.authorization_key
     if site not in settings.authorized_sites:
         raise AcquisitionError(
             503, f"EnrichedNow live retrieval for {product.marketplace} requires authorization covering collection, "
@@ -78,7 +93,7 @@ def choose_enriched(settings, product):
         raise AcquisitionError(503, "Set ENRICHEDNOW_API_KEY in the backend environment.")
     body = ({"asin": product.product_id, "marketplace": "in", "max_results": settings.review_limit}
             if product.site == "amazon.in" else {"url": product.url})
-    return EnrichedPlan(scraper, settings.review_limit, units, body)
+    return EnrichedPlan(adapter.scraper, settings.review_limit, adapter.units, body)
 
 
 class EnrichedClient:

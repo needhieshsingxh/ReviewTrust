@@ -31,10 +31,11 @@ from . import amazon_archive
 from .apify_reviews import AcquisitionError, ApifySettings, choose_provider, local_pilot_enabled
 from .auth import Owner, Settings, initialize_indexes, rate_limit, router as auth_router
 from .comparison import PROJECTION as COMPARISON_PROJECTION, comparison_report
-from .enrichednow_reviews import SCRAPERS, EnrichedSettings, choose_enriched, configured_sites
+from .enrichednow_reviews import EnrichedSettings, choose_enriched, configured_sites, pilot_products
 from .google_login import router as google_router
 from .indic_translation import model_path as indic_model_path
-from .intake import load_snapshot, marketplace_product, normalize_marketplace_url, read_csv
+from .intake import load_historical_snapshot, load_snapshot, normalize_marketplace_url, read_csv, resolve_marketplace_url
+from .marketplaces import MARKETPLACE_ADAPTERS
 from .multilingual import analyze_multilingual, clear_translation_cache, external_configured, warmup_local_translator
 from .reports import csv_report, pdf_report
 from .schemas import MAX_FILE_BYTES, ManualInput, Review, prepare_reviews
@@ -408,10 +409,11 @@ def url_analysis(
     file: Annotated[UploadFile | None, File()] = None,
 ):
     try:
-        marketplace, product_id = marketplace_product(url.strip())
+        product = resolve_product(request, owner, url)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
+    marketplace, product_id = product.marketplace, product.product_id
     if file is not None:
         records = parse_upload(file)
         provenance = "User-supplied permitted CSV associated with this URL"
@@ -481,25 +483,94 @@ def archived_url_analysis(request: Request, owner: Owner, progress: LocalProgres
     )
 
 
+def resolve_product(request, owner, url):
+    return resolve_marketplace_url(url.strip(), before_redirect=lambda: rate_limit(
+        request, "marketplace-share-link", email=owner, account_limit=15, per_account_only=True,
+    ))
+
+
+@app.get("/api/analyze/url/sources")
+def url_sources(owner: Owner):
+    selected = os.environ.get("REVIEWTRUST_LIVE_PROVIDER", "auto").strip().lower()
+    operator_sites, apify_sites = set(), set()
+    try:
+        enriched_authorized = configured_sites() if selected in {"auto", "enrichednow"} else frozenset()
+        if selected in {"auto", "enrichednow"}:
+            product_sites = {site for site, _, _ in pilot_products(owner)}
+            if product_sites:
+                settings = EnrichedSettings.from_env()
+                if settings.token:
+                    operator_sites = {site for site in product_sites
+                                      if MARKETPLACE_ADAPTERS[site].authorization_key in settings.authorized_sites}
+        if selected in {"auto", "apify"}:
+            apify = ApifySettings.from_env()
+            if apify.token:
+                apify_sites = {site for site, adapter in MARKETPLACE_ADAPTERS.items()
+                               if adapter.authorization_key in apify.authorized_sites
+                               and adapter.authorization_key not in enriched_authorized
+                               and (site != "flipkart.com" or apify.flipkart_task)}
+    except AcquisitionError:
+        pass
+    return JSONResponse({
+        "historical": bool(os.environ.get("REVIEWTRUST_HISTORICAL_REVIEWS", "").strip()),
+        "marketplaces": [
+            {"site": site, "label": adapter.label, "shortHosts": [host for host, _ in adapter.short_links],
+             "live": site in operator_sites or site in apify_sites, "operatorPilot": site in operator_sites}
+            for site, adapter in MARKETPLACE_ADAPTERS.items()
+        ],
+    }, headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/analyze/url/historical", status_code=201)
+def historical_url_analysis(request: Request, owner: Owner, progress: LocalProgress,
+                            url: Annotated[str, Form(max_length=2048)]):
+    try:
+        product = resolve_product(request, owner, url)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if product.site not in MARKETPLACE_ADAPTERS:
+        raise HTTPException(422, "Hosted historical lookup supports Amazon India and Flipkart product URLs.")
+    root = os.environ.get("REVIEWTRUST_HISTORICAL_REVIEWS", "").strip()
+    if not root:
+        raise HTTPException(503, "A licensed historical review source has not been installed.")
+    progress("archive-lookup")
+    try:
+        records, archive = load_historical_snapshot(Path(root), product)
+    except LookupError as error:
+        raise HTTPException(404, str(error)) from error
+    except (OSError, ValueError, RecursionError) as error:
+        LOGGER.warning("Could not verify the installed historical review sample (%s).", type(error).__name__)
+        raise HTTPException(503, "The historical review sample could not be verified.") from error
+    return save_analysis(
+        request, owner, records, archive=archive, source="Hosted historical reviews", marketplace=product.marketplace,
+        product_name=f"{product.marketplace} product {product.product_id}", product_id=product.product_id,
+        provenance=f"{archive['sourceName']} · {archive['release']} · collected {archive['collectionPeriod']}",
+        progress=progress,
+    )
+
+
 @app.post("/api/analyze/url/live", status_code=202)
 def start_live_analysis(
     request: Request, background: BackgroundTasks, owner: Owner, url: Annotated[str, Form(max_length=2048)],
 ):
     try:
-        product = normalize_marketplace_url(url.strip())
+        product = resolve_product(request, owner, url)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
     state = request.app.state
     try:
-        if product.site not in SCRAPERS:
+        adapter = MARKETPLACE_ADAPTERS.get(product.site)
+        if adapter is None:
             raise AcquisitionError(422, "Live retrieval supports Amazon India and Flipkart. Use a product link from either marketplace.")
         selected = os.environ.get("REVIEWTRUST_LIVE_PROVIDER", "auto").strip().lower()
         if selected not in {"auto", "apify", "enrichednow"}:
             raise AcquisitionError(503, "Set REVIEWTRUST_LIVE_PROVIDER to auto, apify or enrichednow.")
-        site = SCRAPERS[product.site][0]
+        site = adapter.authorization_key
         peer = request.client.host if request.client else None
         pilot = site == "amazon-in" and selected != "enrichednow" and local_pilot_enabled(state.auth.origin, peer)
+        operator_product = (selected != "apify" and not pilot
+                            and (product.site, product.item_id, product.product_id) in pilot_products(owner))
         enriched = selected == "enrichednow" or (selected == "auto" and not pilot and site in configured_sites())
         if not enriched and not pilot and selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip():
             apify = ApifySettings.from_env()
@@ -508,6 +579,8 @@ def start_live_analysis(
         settings = EnrichedSettings.from_env() if enriched else ApifySettings.from_env(local_pilot=pilot)
         if pilot:
             settings = pilot_settings_for_product(settings, product)
+        if enriched and not operator_product:
+            raise AcquisitionError(403, "This product URL is outside your operator pilot access.")
         plan = choose_enriched(settings, product) if enriched else choose_provider(settings, product)
         model = require_model(request)
         if (model["evaluation"].get("study") != "amazon"

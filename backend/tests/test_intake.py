@@ -1,10 +1,46 @@
 import unittest
 
-from backend.intake import marketplace_product, read_csv
+import httpx
+
+from backend.intake import marketplace_product, read_csv, resolve_marketplace_url
 from backend.schemas import prepare_reviews
 
 
 class IntakeTests(unittest.TestCase):
+    def test_share_links_resolve_without_fetching_the_listing(self):
+        cases = (
+            ("https://amzn.in/d/example", "https://www.amazon.in/dp/B08N5WRWNW?tag=test", "B08N5WRWNW"),
+            ("https://dl.flipkart.com/s/example", "https://www.flipkart.com/test/p/itm12345678?pid=MOB123456789",
+             "MOB123456789"),
+        )
+        for short, target, product_id in cases:
+            requests = []
+
+            def redirect(request):
+                requests.append(str(request.url))
+                return httpx.Response(302, headers={"Location": target})
+
+            with self.subTest(short=short):
+                result = resolve_marketplace_url(short, transport=httpx.MockTransport(redirect))
+                self.assertEqual(result.product_id, product_id)
+                self.assertEqual(requests, [short])
+                self.assertNotIn("tag=", result.url)
+
+    def test_share_links_reject_unrelated_destinations_and_bound_redirects(self):
+        for target, attempts in (("https://example.org/product", 1), ("https://dl.flipkart.com/s/other", 1),
+                                 ("https://amzn.in/d/next", 3)):
+            requests = []
+
+            def redirect(request):
+                requests.append(str(request.url))
+                return httpx.Response(302, headers={"Location": target})
+
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                try:
+                    resolve_marketplace_url("https://amzn.in/d/example", transport=httpx.MockTransport(redirect))
+                finally:
+                    self.assertEqual(len(requests), attempts)
+
     def test_marketplace_ids(self):
         self.assertEqual(marketplace_product("https://www.amazon.in/example/dp/B08N5WRWNW/?tag=x"),
                          ("Amazon", "B08N5WRWNW"))

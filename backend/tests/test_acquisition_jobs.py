@@ -38,7 +38,8 @@ class AcquisitionJobSafetyTests(unittest.TestCase):
         }))
         self.client = self.enterContext(TestClient(app))
         self.enterContext(ensure_test_bundle(app, amazon_cutoff=True))
-        _, self.owner = register(self.client, "JobOwner")
+        user, self.owner = register(self.client, "JobOwner")
+        self.operator_id = user["id"]
 
     def start(self, url=AMAZON):
         return self.client.post("/api/analyze/url/live", headers=self.owner, data={"url": url})
@@ -74,7 +75,11 @@ class AcquisitionJobSafetyTests(unittest.TestCase):
             self.assertEqual(sum(req.url.path.endswith("/runs") for req in fake.requests), 1)
 
     def test_enrichednow_preflight_vs_paid_exception_and_ambiguous_start(self):
-        with patch.dict(os.environ, {**ENRICHED_SETTINGS, "ENRICHEDNOW_DAILY_UNITS": "10"}):
+        with patch.dict(os.environ, {
+            **ENRICHED_SETTINGS, "ENRICHEDNOW_DAILY_UNITS": "10",
+            "ENRICHEDNOW_PILOT_ACCOUNT_IDS": self.operator_id,
+            "ENRICHEDNOW_PILOT_PRODUCT_URLS": f"{AMAZON},{FLIPKART}",
+        }):
             # Non-billable preflight failure releases active lock so operator can retry after fix.
             preflight_fail = EnrichedTransport(price_change=True)
             with patch("backend.acquisition_jobs.EnrichedClient", side_effect=lambda token: EnrichedClient(

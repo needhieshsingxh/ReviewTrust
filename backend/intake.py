@@ -1,13 +1,17 @@
 import csv
+import hashlib
 import io
 import json
 import re
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
+import httpx
 from pydantic import ValidationError
 
+from .marketplaces import SHORT_LINKS
 from .schemas import MAX_FILE_BYTES, MAX_REVIEWS, Review
 
 COLUMNS = {
@@ -71,18 +75,23 @@ class MarketplaceProduct:
     item_id: str
 
 
-def normalize_marketplace_url(raw_url):
-    """Canonicalize known product paths without fetching the submitted URL."""
+def marketplace_url_parts(raw_url):
     message = "Enter a full HTTPS Amazon or Flipkart product URL."
     if len(raw_url) > 2048 or re.search(r"[\x00-\x20\x7f\\]", raw_url):
         raise ValueError(message)
     try:
         url = urlsplit(raw_url)
-        host = url.hostname
         if url.scheme != "https" or url.username is not None or url.password is not None or url.port is not None:
             raise ValueError(message)
     except ValueError as error:
         raise ValueError(message) from error
+    return url
+
+
+def normalize_marketplace_url(raw_url):
+    """Canonicalize known product paths without fetching the submitted URL."""
+    url = marketplace_url_parts(raw_url)
+    host = url.hostname
     if host in AMAZON_HOSTS:
         match = re.fullmatch(
             r"/(?:[A-Za-z0-9._%~-]+/)?(?:dp|gp/product|gp/aw/d|product-reviews)/([A-Za-z0-9]{10})(?:/[^/]+)*/?",
@@ -105,6 +114,36 @@ def normalize_marketplace_url(raw_url):
         if pid:
             canonical += "?" + urlencode({"pid": pid})
         return MarketplaceProduct("Flipkart", pid or item.upper(), canonical, "flipkart.com", item.upper())
+    raise ValueError("Enter a full HTTPS Amazon or Flipkart product URL.")
+
+
+def resolve_marketplace_url(raw_url, *, before_redirect=lambda: None, transport=None):
+    """Expand recognized share links using redirect headers from fixed hosts only."""
+    parsed = marketplace_url_parts(raw_url)
+    if parsed.hostname not in SHORT_LINKS:
+        return normalize_marketplace_url(raw_url)
+    site, _ = SHORT_LINKS[parsed.hostname]
+    message = "Could not open this share link. Open it in your browser and paste the full product URL."
+    before_redirect()
+    with httpx.Client(timeout=httpx.Timeout(3, connect=2), follow_redirects=False,
+                      trust_env=False, transport=transport) as client:
+        for _ in range(3):
+            rule = SHORT_LINKS.get(parsed.hostname)
+            if rule is None or rule[0] != site or not re.fullmatch(rule[1], parsed.path):
+                raise ValueError(message)
+            try:
+                with client.stream("GET", f"https://{parsed.hostname}{parsed.path}") as response:
+                    if response.status_code not in {301, 302, 303, 307, 308} or not response.headers.get("location"):
+                        raise ValueError(message)
+                    target = urljoin(parsed.geturl(), response.headers["location"])
+            except httpx.HTTPError as error:
+                raise ValueError(message) from error
+            parsed = marketplace_url_parts(target)
+            if parsed.hostname not in SHORT_LINKS:
+                product = normalize_marketplace_url(target)
+                if product.site != site:
+                    raise ValueError(message)
+                return product
     raise ValueError(message)
 
 
@@ -132,3 +171,50 @@ def load_snapshot(root: Path, marketplace, product_id):
     with reviews_path.open("rb") as stream:
         reviews = read_csv(stream.read(MAX_FILE_BYTES + 1))
     return reviews, name.strip()
+
+
+def load_historical_snapshot(root: Path, product: MarketplaceProduct):
+    """Load one operator-installed, exact-listing historical sample without network access."""
+    entry = root / product.site / product.item_id / product.product_id
+    manifest = entry / "manifest.json"
+    if not manifest.is_file():
+        raise LookupError("No licensed historical reviews are installed for this exact product or variant.")
+    with manifest.open("rb") as stream:
+        content = stream.read(8193)
+    metadata = json.loads(content) if len(content) <= 8192 else None
+    required = ("productUrl", "source", "sourceUrl", "licenseUrl", "release", "collectedOn", "sha256")
+    if not isinstance(metadata, dict) or any(
+        not isinstance(metadata.get(key), str) or not metadata[key].strip() for key in required
+    ):
+        raise ValueError("Incomplete historical review manifest.")
+    if any(len(metadata[key]) > 200 or not metadata[key].isprintable() for key in ("source", "release")):
+        raise ValueError("Invalid historical source or release.")
+    for key in ("sourceUrl", "licenseUrl"):
+        doc = urlsplit(metadata[key])
+        if doc.scheme != "https" or not doc.hostname or doc.username is not None or doc.password is not None:
+            raise ValueError("Historical source and license references must be HTTPS URLs.")
+    source_product = normalize_marketplace_url(metadata["productUrl"])
+    if (source_product.site, source_product.item_id, source_product.product_id) != (
+        product.site, product.item_id, product.product_id
+    ):
+        raise ValueError("Historical manifest identifies a different listing or variant.")
+    collected = date.fromisoformat(metadata["collectedOn"])
+    if collected.isoformat() != metadata["collectedOn"] or collected > date.today():
+        raise ValueError("Historical collection date must be an ISO date on or before today.")
+    with (entry / "reviews.csv").open("rb") as stream:
+        content = stream.read(MAX_FILE_BYTES + 1)
+    if len(content) > MAX_FILE_BYTES or hashlib.sha256(content).hexdigest() != metadata["sha256"]:
+        raise ValueError("Historical review content did not match its manifest.")
+    reviews = read_csv(content)
+    if not reviews or any(
+        not review.product_id or review.product_id.upper() != product.product_id
+        or not review.review_date or review.review_date > collected for review in reviews
+    ):
+        raise ValueError("Historical review rows must match the listing and have valid dates through collection.")
+    dates = [review.review_date for review in reviews]
+    return reviews, {
+        "sourceName": metadata["source"], "sourceUrl": metadata["sourceUrl"], "licenseUrl": metadata["licenseUrl"],
+        "release": metadata["release"], "collectionPeriod": collected.isoformat(),
+        "datasetChecksum": metadata["sha256"], "productUrl": product.url, "archivedReviewCount": len(reviews),
+        "reviewDateFrom": min(dates).isoformat(), "reviewDateThrough": max(dates).isoformat(),
+    }
