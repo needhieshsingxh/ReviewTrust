@@ -6,7 +6,6 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class MarketplaceAdapter:
     label: str
-    authorization_key: str
     scraper: str
     units: int
     short_links: tuple[tuple[str, str], ...]
@@ -14,11 +13,11 @@ class MarketplaceAdapter:
 
 MARKETPLACE_ADAPTERS = {
     "amazon.in": MarketplaceAdapter(
-        "Amazon India", "amazon-in", "amazon.reviews", 5,
+        "Amazon India", "amazon.reviews", 5,
         (("amzn.in", r"/d/[A-Za-z0-9_-]+/?"), ("amzn.to", r"/[A-Za-z0-9_-]+/?")),
     ),
     "flipkart.com": MarketplaceAdapter(
-        "Flipkart", "flipkart", "flipkart.product", 1,
+        "Flipkart", "flipkart.product", 1,
         (("dl.flipkart.com", r"/s/[A-Za-z0-9_-]+/?"),),
     ),
 }

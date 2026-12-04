@@ -31,7 +31,7 @@ from . import amazon_archive
 from .apify_reviews import AcquisitionError, ApifySettings, choose_provider, local_pilot_enabled
 from .auth import Owner, Settings, initialize_indexes, rate_limit, router as auth_router
 from .comparison import PROJECTION as COMPARISON_PROJECTION, comparison_report
-from .enrichednow_reviews import EnrichedSettings, choose_enriched, configured_sites, pilot_products
+from .enrichednow_reviews import EnrichedSettings, choose_enriched
 from .google_login import router as google_router
 from .indic_translation import model_path as indic_model_path
 from .intake import load_historical_snapshot, load_snapshot, normalize_marketplace_url, read_csv, resolve_marketplace_url
@@ -489,33 +489,46 @@ def resolve_product(request, owner, url):
     ))
 
 
-@app.get("/api/analyze/url/sources")
-def url_sources(owner: Owner):
+def live_retrieval_enabled():
+    return os.environ.get("REVIEWTRUST_LIVE_RETRIEVAL_ENABLED", "").strip().lower() == "true"
+
+
+def select_live_provider(request, site):
     selected = os.environ.get("REVIEWTRUST_LIVE_PROVIDER", "auto").strip().lower()
-    operator_sites, apify_sites = set(), set()
-    try:
-        enriched_authorized = configured_sites() if selected in {"auto", "enrichednow"} else frozenset()
-        if selected in {"auto", "enrichednow"}:
-            product_sites = {site for site, _, _ in pilot_products(owner)}
-            if product_sites:
-                settings = EnrichedSettings.from_env()
-                if settings.token:
-                    operator_sites = {site for site in product_sites
-                                      if MARKETPLACE_ADAPTERS[site].authorization_key in settings.authorized_sites}
-        if selected in {"auto", "apify"}:
-            apify = ApifySettings.from_env()
-            if apify.token:
-                apify_sites = {site for site, adapter in MARKETPLACE_ADAPTERS.items()
-                               if adapter.authorization_key in apify.authorized_sites
-                               and adapter.authorization_key not in enriched_authorized
-                               and (site != "flipkart.com" or apify.flipkart_task)}
-    except AcquisitionError:
-        pass
+    if selected not in {"auto", "apify", "enrichednow"}:
+        raise AcquisitionError(503, "Set REVIEWTRUST_LIVE_PROVIDER to auto, apify or enrichednow.")
+    peer = request.client.host if request.client else None
+    pilot = (site == "amazon.in" and selected != "enrichednow"
+             and local_pilot_enabled(request.app.state.auth.origin, peer))
+    if not pilot and (selected == "enrichednow" or
+                      (selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip())):
+        settings = EnrichedSettings.from_env()
+        if not settings.token:
+            raise AcquisitionError(503, "EnrichedNow is missing its backend API key.")
+        return "EnrichedNow", settings
+    settings = ApifySettings.from_env(local_pilot=pilot)
+    if not settings.token:
+        raise AcquisitionError(503, "Apify is missing its backend API token.")
+    if site == "flipkart.com" and not settings.flipkart_task:
+        raise AcquisitionError(503, "Flipkart live retrieval requires APIFY_FLIPKART_TASK_ID for a configured review feed.")
+    return "Apify", settings
+
+
+@app.get("/api/analyze/url/sources")
+def url_sources(request: Request, owner: Owner):
+    live_sites = set()
+    if live_retrieval_enabled():
+        for site in MARKETPLACE_ADAPTERS:
+            try:
+                select_live_provider(request, site)
+            except AcquisitionError:
+                continue
+            live_sites.add(site)
     return JSONResponse({
         "historical": bool(os.environ.get("REVIEWTRUST_HISTORICAL_REVIEWS", "").strip()),
         "marketplaces": [
             {"site": site, "label": adapter.label, "shortHosts": [host for host, _ in adapter.short_links],
-             "live": site in operator_sites or site in apify_sites, "operatorPilot": site in operator_sites}
+             "live": site in live_sites}
             for site, adapter in MARKETPLACE_ADAPTERS.items()
         ],
     }, headers={"Cache-Control": "private, no-store"})
@@ -553,6 +566,8 @@ def historical_url_analysis(request: Request, owner: Owner, progress: LocalProgr
 def start_live_analysis(
     request: Request, background: BackgroundTasks, owner: Owner, url: Annotated[str, Form(max_length=2048)],
 ):
+    if not live_retrieval_enabled():
+        raise HTTPException(503, "Live review retrieval is currently disabled.")
     try:
         product = resolve_product(request, owner, url)
     except ValueError as error:
@@ -560,27 +575,13 @@ def start_live_analysis(
 
     state = request.app.state
     try:
-        adapter = MARKETPLACE_ADAPTERS.get(product.site)
-        if adapter is None:
-            raise AcquisitionError(422, "Live retrieval supports Amazon India and Flipkart. Use a product link from either marketplace.")
-        selected = os.environ.get("REVIEWTRUST_LIVE_PROVIDER", "auto").strip().lower()
-        if selected not in {"auto", "apify", "enrichednow"}:
-            raise AcquisitionError(503, "Set REVIEWTRUST_LIVE_PROVIDER to auto, apify or enrichednow.")
-        site = adapter.authorization_key
-        peer = request.client.host if request.client else None
-        pilot = site == "amazon-in" and selected != "enrichednow" and local_pilot_enabled(state.auth.origin, peer)
-        operator_product = (selected != "apify" and not pilot
-                            and (product.site, product.item_id, product.product_id) in pilot_products(owner))
-        enriched = selected == "enrichednow" or (selected == "auto" and not pilot and site in configured_sites())
-        if not enriched and not pilot and selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip():
-            apify = ApifySettings.from_env()
-            enriched = site not in apify.authorized_sites or not apify.token
-        provider_name = "EnrichedNow" if enriched else "Apify"
-        settings = EnrichedSettings.from_env() if enriched else ApifySettings.from_env(local_pilot=pilot)
+        if product.site not in MARKETPLACE_ADAPTERS:
+            raise AcquisitionError(422, "Use a product link from a supported marketplace.")
+        provider_name, settings = select_live_provider(request, product.site)
+        enriched = provider_name == "EnrichedNow"
+        pilot = not enriched and settings.local_pilot
         if pilot:
             settings = pilot_settings_for_product(settings, product)
-        if enriched and not operator_product:
-            raise AcquisitionError(403, "This product URL is outside your operator pilot access.")
         plan = choose_enriched(settings, product) if enriched else choose_provider(settings, product)
         model = require_model(request)
         if (model["evaluation"].get("study") != "amazon"

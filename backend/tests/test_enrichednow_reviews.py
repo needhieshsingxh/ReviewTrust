@@ -23,10 +23,10 @@ STAMP = "2025-01-12T09:10:24Z"
 ID = "run_0123456789abcdef01234567"
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
 SETTINGS = {
-    "ENRICHEDNOW_API_KEY": TOKEN, "ENRICHEDNOW_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart",
+    "ENRICHEDNOW_API_KEY": TOKEN, "REVIEWTRUST_LIVE_RETRIEVAL_ENABLED": "true",
     "REVIEWTRUST_LIVE_PROVIDER": "auto", "ENRICHEDNOW_DAILY_UNITS": "6",
     "ENRICHEDNOW_REVIEW_LIMIT": "5", "ENRICHEDNOW_RUN_TIMEOUT_SECONDS": "75",
-    "APIFY_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart", "APIFY_API_TOKEN": "separate-apify-test-token",
+    "APIFY_API_TOKEN": "separate-apify-test-token",
 }
 BODY = "The stand stays in place on my desk."
 
@@ -175,42 +175,23 @@ class LiveEndpointTests(unittest.TestCase):
         }))
         self.client = self.enterContext(TestClient(app))
         self.enterContext(ensure_test_bundle(app, amazon_cutoff=True))
-        operator, self.owner = register(self.client, "EnrichedOwner")
+        _, self.owner = register(self.client, "EnrichedOwner")
         _, self.other = register(self.client, "EnrichedOther")
-        self.enterContext(patch.dict(os.environ, {
-            "ENRICHEDNOW_PILOT_ACCOUNT_IDS": operator["id"],
-            "ENRICHEDNOW_PILOT_PRODUCT_URLS": f"{AMAZON},{FLIPKART}",
-        }))
 
     def start(self, url):
         return self.client.post("/api/analyze/url/live", data={"url": url}, headers=self.owner)
 
-    def test_operator_and_exact_product_are_required_before_reservation(self):
+    def test_switch_controls_availability_before_contact_or_reservation(self):
         with patch("backend.acquisition_jobs.EnrichedClient") as provider:
             sources = "/api/analyze/url/sources"
-            self.assertTrue(all(source["live"] and source["operatorPilot"]
-                                for source in self.client.get(sources, headers=self.owner).json()["marketplaces"]))
-            self.assertTrue(all(not source["live"]
-                                for source in self.client.get(sources, headers=self.other).json()["marketplaces"]))
-            denied = self.client.post("/api/analyze/url/live", data={"url": AMAZON}, headers=self.other)
-            self.assertEqual(denied.status_code, 403)
-            for url in (AMAZON.replace("B08N5WRWNW", "B000000009"),
-                        FLIPKART.replace("KIT123456789", "KIT123456790"),
-                        FLIPKART.split("?")[0]):
-                self.assertEqual(self.start(url).status_code, 403)
+            for headers in (self.owner, self.other):
+                self.assertTrue(all(source["live"] for source in self.client.get(sources, headers=headers).json()["marketplaces"]))
+            with patch.dict(os.environ, {"REVIEWTRUST_LIVE_RETRIEVAL_ENABLED": "false"}):
+                self.assertTrue(all(not source["live"] for source in self.client.get(sources, headers=self.owner).json()["marketplaces"]))
+                for url in (AMAZON, FLIPKART):
+                    self.assertEqual(self.start(url).status_code, 503)
             with patch.dict(os.environ, {"ENRICHEDNOW_REVIEW_LIMIT": "6"}):
                 self.assertEqual(self.start(AMAZON).status_code, 503)
-            provider.assert_not_called()
-        self.assertEqual(self.db.marketplace_jobs.count_documents({}), 0)
-        self.assertEqual(self.db.marketplace_budget.count_documents({}), 0)
-
-    def test_authorization_precedes_provider_contact_or_charge(self):
-        with patch.dict(os.environ, {"ENRICHEDNOW_AUTHORIZED_MARKETPLACES": "", "APIFY_AUTHORIZED_MARKETPLACES": ""}), \
-                patch("backend.acquisition_jobs.EnrichedClient") as provider:
-            for url in (AMAZON, FLIPKART):
-                response = self.start(url)
-                self.assertEqual(response.status_code, 503)
-                self.assertIn("ENRICHEDNOW_AUTHORIZED_MARKETPLACES", response.json()["detail"])
             provider.assert_not_called()
         self.assertEqual(self.db.marketplace_jobs.count_documents({}), 0)
         self.assertEqual(self.db.marketplace_budget.count_documents({}), 0)

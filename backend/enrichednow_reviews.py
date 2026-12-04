@@ -1,4 +1,4 @@
-"""EnrichedNow public product-page samples for independently authorized sources."""
+"""EnrichedNow public product-page samples."""
 
 import hashlib
 import json
@@ -31,45 +31,21 @@ SCOPE = "Reviews visible on the product page at retrieval time. The sample may c
 @dataclass(frozen=True)
 class EnrichedSettings:
     token: str = field(repr=False)
-    authorized_sites: frozenset[str]
     review_limit: int
     daily_budget: int
     run_timeout: int
 
     @classmethod
     def from_env(cls):
-        sites = configured_sites()
         try:
             return cls(
-                os.environ.get("ENRICHEDNOW_API_KEY", "").strip(), sites,
+                os.environ.get("ENRICHEDNOW_API_KEY", "").strip(),
                 env_int("ENRICHEDNOW_REVIEW_LIMIT", 5, 1, 5),
                 env_int("ENRICHEDNOW_DAILY_UNITS", 10, 1, 10),
                 env_int("ENRICHEDNOW_RUN_TIMEOUT_SECONDS", 120, 75, 300),
             )
         except ValueError as error:
             raise AcquisitionError(503, "Check the EnrichedNow review limit, daily unit allowance and timeout settings.") from error
-
-
-def configured_sites():
-    sites = frozenset(value.strip().lower() for value in
-                      os.environ.get("ENRICHEDNOW_AUTHORIZED_MARKETPLACES", "").split(",") if value.strip())
-    if not sites <= {adapter.authorization_key for adapter in MARKETPLACE_ADAPTERS.values()}:
-        raise AcquisitionError(503, "Use amazon-in and/or flipkart in ENRICHEDNOW_AUTHORIZED_MARKETPLACES.")
-    return sites
-
-
-def pilot_products(owner):
-    account_ids = {value.strip() for value in os.environ.get("ENRICHEDNOW_PILOT_ACCOUNT_IDS", "").split(",")}
-    if owner.removeprefix("account:") not in account_ids or not owner.startswith("account:"):
-        return frozenset()
-    try:
-        products = [normalize_marketplace_url(url.strip()) for url in
-                    os.environ.get("ENRICHEDNOW_PILOT_PRODUCT_URLS", "").split(",") if url.strip()]
-        if any(product.site not in MARKETPLACE_ADAPTERS for product in products):
-            raise ValueError("Unsupported pilot marketplace")
-    except ValueError as error:
-        raise AcquisitionError(503, "The operator pilot product list is invalid.") from error
-    return frozenset((product.site, product.item_id, product.product_id) for product in products)
 
 
 @dataclass(frozen=True)
@@ -82,13 +58,6 @@ class EnrichedPlan:
 
 def choose_enriched(settings, product):
     adapter = MARKETPLACE_ADAPTERS[product.site]
-    site = adapter.authorization_key
-    if site not in settings.authorized_sites:
-        raise AcquisitionError(
-            503, f"EnrichedNow live retrieval for {product.marketplace} requires authorization covering collection, "
-            f"private storage, analysis and aggregate reporting. Configure {site} in "
-            "ENRICHEDNOW_AUTHORIZED_MARKETPLACES after confirming that permission.",
-        )
     if not settings.token:
         raise AcquisitionError(503, "Set ENRICHEDNOW_API_KEY in the backend environment.")
     body = ({"asin": product.product_id, "marketplace": "in", "max_results": settings.review_limit}

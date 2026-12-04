@@ -23,7 +23,7 @@ import {
 
 interface UrlSources {
   historical: boolean;
-  marketplaces: { site: string; label: string; shortHosts: string[]; live: boolean; operatorPilot: boolean }[];
+  marketplaces: { site: string; label: string; shortHosts: string[]; live: boolean }[];
 }
 
 const REVIEW_CSV_TEMPLATE = "data:text/csv;charset=utf-8,review_text%2Crating%2Cproduct_id%0D%0A";
@@ -561,7 +561,7 @@ function AnalyzeContent() {
                 : urlSource === "historical"
                 ? "Find dated reviews from the installed licensed dataset for this exact product or variant."
                 : urlSource === "live"
-                ? "Retrieve a current product-page sample from an authorized review feed."
+                ? "Retrieve a current sample from the configured review provider."
                 : urlSource === "csv" ? "Attach a permitted review export for this product."
                 : "Look up a permitted snapshot installed by the operator."}
             </p>
@@ -581,7 +581,7 @@ function AnalyzeContent() {
               className="mt-1 block min-h-11 max-w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
               {archiveAvailable && <option value="archive">Historical Amazon.com research archive</option>}
               {urlSources?.historical && <option value="historical">Automatic historical lookup</option>}
-              <option value="live">{marketplace?.operatorPilot ? "Operator live retrieval" : "Automatic live retrieval"}</option>
+              <option value="live">Automatic live retrieval</option>
               <option value="csv">Authorized CSV</option>
               <option value="snapshot">Configured snapshot</option>
             </select>

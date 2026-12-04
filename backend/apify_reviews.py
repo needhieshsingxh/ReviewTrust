@@ -76,7 +76,6 @@ def local_pilot_enabled(origin, peer):
 @dataclass(frozen=True)
 class ApifySettings:
     token: str = field(repr=False)
-    authorized_sites: frozenset[str]
     review_limit: int
     run_budget: int
     daily_budget: int
@@ -96,18 +95,12 @@ class ApifySettings:
     @classmethod
     def from_env(cls, *, local_pilot=False):
         try:
-            authorized = frozenset(
-                part.strip().lower() for part in os.environ.get("APIFY_AUTHORIZED_MARKETPLACES", "").split(",")
-                if part.strip()
-            )
-            if not authorized <= {"amazon-in", "flipkart"}:
-                raise ValueError("Use amazon-in and/or flipkart in APIFY_AUTHORIZED_MARKETPLACES.")
             tasks = [os.environ.get(key, "").strip() or None for key in (
                 "APIFY_AMAZON_TASK_ID", "APIFY_FLIPKART_TASK_ID",
             )]
             if any(task and not APIFY_ID.fullmatch(task) for task in tasks):
                 raise ValueError("Configure licensed Apify tasks by their task ID.")
-            limit = env_int("APIFY_REVIEW_LIMIT", 100, 1, MAX_REVIEWS)
+            limit = min(env_int("APIFY_REVIEW_LIMIT", 5, 1, MAX_REVIEWS), 5)
             run_budget = env_usd("APIFY_MAX_RUN_USD", "0.50")
             daily_budget = env_usd("APIFY_DAILY_BUDGET_USD", "2.00")
             timeout = env_int("APIFY_RUN_TIMEOUT_SECONDS", 160, 15, 300)
@@ -120,7 +113,6 @@ class ApifySettings:
                 raise ValueError("Configure a completed run ID and a matching ten-character ASIN.")
             return cls(
                 token=os.environ.get("APIFY_API_TOKEN", "").strip(),
-                authorized_sites=authorized,
                 review_limit=min(limit, PILOT_REVIEW_LIMIT) if local_pilot else limit,
                 run_budget=min(run_budget, daily_budget, PILOT_BUDGET) if local_pilot else run_budget,
                 daily_budget=min(daily_budget, PILOT_BUDGET) if local_pilot else daily_budget,
@@ -164,22 +156,20 @@ def choose_provider(settings, product):
                          "maxPages": 1, "requestTimeoutMs": 20000, "requestDelayMs": 1000,
                          "proxyConfiguration": {"useApifyProxy": False}, "redactReviewerIdentity": True},
         )
-    if site not in settings.authorized_sites:
-        raise AcquisitionError(503, f"Live retrieval for {product.marketplace} requires an authorized review source in the deployment settings.")
     task = settings.amazon_task if site == "amazon-in" else settings.flipkart_task
     if task:
         return ProviderPlan(
-            reference=f"Apify licensed {product.marketplace} task {task}", endpoint=f"actor-tasks/{task}/runs",
+            reference=f"Apify {product.marketplace} task {task}", endpoint=f"actor-tasks/{task}/runs",
             build=None, limit=settings.review_limit,
             actor_input={"productUrl": product.url, "productId": product.product_id, "marketplace": site,
                          "maxReviews": settings.review_limit},
         )
     if site == "flipkart":
         raise AcquisitionError(
-            503, "Flipkart live retrieval requires a licensed review feed via APIFY_FLIPKART_TASK_ID. "
+            503, "Flipkart live retrieval requires APIFY_FLIPKART_TASK_ID for a configured review feed. "
             "The public Actor uses a review-list route restricted by Flipkart.",
         )
-    limit = min(settings.review_limit, 50)
+    limit = settings.review_limit
     return ProviderPlan(
         reference=AMAZON_ACTOR.replace("~", "/"), endpoint=f"actors/{AMAZON_ACTOR}/runs",
         build=AMAZON_BUILD, limit=limit,

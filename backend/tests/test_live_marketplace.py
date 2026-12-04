@@ -27,7 +27,7 @@ TOKEN = "reviewtrust-test-token"
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
 AMAZON_MODEL = Path(__file__).resolve().parents[1] / "artifacts" / "amazon-model.joblib"
 SETTINGS = {
-    "APIFY_API_TOKEN": TOKEN, "APIFY_AUTHORIZED_MARKETPLACES": "amazon-in,flipkart",
+    "APIFY_API_TOKEN": TOKEN, "REVIEWTRUST_LIVE_RETRIEVAL_ENABLED": "true",
     "APIFY_AMAZON_TASK_ID": "", "APIFY_FLIPKART_TASK_ID": "TestFlipkartTask",
     "APIFY_REVIEW_LIMIT": "20", "APIFY_MAX_RUN_USD": ".25", "APIFY_DAILY_BUDGET_USD": ".50",
     "APIFY_RUN_TIMEOUT_SECONDS": "30", "APIFY_CACHE_TTL_SECONDS": "600",
@@ -156,11 +156,11 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(flipkart.url, "https://www.flipkart.com/fixture-table/p/itm12345678?pid=KIT123456789")
         plan = choose_provider(self.settings, flipkart)
         self.assertEqual(plan.endpoint, "actor-tasks/TestFlipkartTask/runs")
-        self.assertEqual(plan.actor_input["maxReviews"], 20)
+        self.assertEqual(plan.actor_input["maxReviews"], 5)
         with patch.dict(os.environ, {"APIFY_REVIEW_LIMIT": "100", "APIFY_FLIPKART_TASK_ID": ""}):
             production = ApifySettings.from_env()
-            self.assertEqual(choose_provider(production, self.amazon).limit, 50)
-            with self.assertRaisesRegex(AcquisitionError, "licensed review feed"):
+            self.assertEqual(choose_provider(production, self.amazon).limit, 5)
+            with self.assertRaisesRegex(AcquisitionError, "APIFY_FLIPKART_TASK_ID"):
                 choose_provider(production, flipkart)
         with self.assertRaisesRegex(AcquisitionError, "Amazon India"):
             choose_provider(self.settings, normalize_marketplace_url("https://www.amazon.com/dp/B08N5WRWNW"))
@@ -186,9 +186,9 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(requests[0].url.params["forcePermissionLevel"], "LIMITED_PERMISSIONS")
         self.assertEqual(requests[0].url.params["restartOnError"], "false")
         options = json.loads(requests[0].content)
-        self.assertEqual(options["maxReviewsPerProduct"], 20)
+        self.assertEqual(options["maxReviewsPerProduct"], 5)
         self.assertFalse(options["proxyConfiguration"]["useApifyProxy"])
-        self.assertEqual(requests[-1].url.params["limit"], "20")
+        self.assertEqual(requests[-1].url.params["limit"], "5")
         self.assertAlmostEqual(provenance["providerCostUsd"], 0.0123)
         records, title, listing = normalize_reviews(rows, self.amazon, 20)
         self.assertEqual(len(records), 2)
@@ -202,13 +202,13 @@ class ProviderTests(unittest.TestCase):
         self.assertIsNone(records[1].reviewer_id)
 
     def test_pilot_plan_does_not_enable_production(self):
-        with patch.dict(os.environ, {"APIFY_LOCAL_PILOT": "true", "APIFY_AUTHORIZED_MARKETPLACES": ""}):
+        with patch.dict(os.environ, {"APIFY_LOCAL_PILOT": "true"}):
             self.assertTrue(local_pilot_enabled(ORIGIN, "127.0.0.1"))
             self.assertTrue(local_pilot_enabled("http://[::1]:3000", "::1"))
             self.assertFalse(local_pilot_enabled("https://reviewtrust.example", "127.0.0.1"))
             self.assertFalse(local_pilot_enabled(ORIGIN, "192.0.2.1"))
-            with self.assertRaisesRegex(AcquisitionError, "authorized review source"):
-                choose_provider(ApifySettings.from_env(), self.amazon)
+            ordinary = choose_provider(ApifySettings.from_env(), self.amazon)
+            self.assertNotEqual(ordinary.build, "0.1.16")
             pilot = ApifySettings.from_env(local_pilot=True)
             plan = choose_provider(pilot, self.amazon)
             self.assertEqual((pilot.run_budget, pilot.daily_budget, pilot.cache_seconds), (100_000, 100_000, 0))
@@ -363,10 +363,8 @@ class LiveMarketplaceApiTests(unittest.TestCase):
         self.assertEqual(invalid.status_code, 422)
         with patch.dict(os.environ, {"APIFY_API_TOKEN": ""}):
             self.assertEqual(self.post(AMAZON).status_code, 503)
-        with patch.dict(os.environ, {"APIFY_AUTHORIZED_MARKETPLACES": ""}):
-            self.assertIn("authorized review source", self.post(AMAZON).json()["detail"])
         with patch.dict(os.environ, {"APIFY_FLIPKART_TASK_ID": ""}):
-            self.assertIn("licensed review feed", self.post(FLIPKART).json()["detail"])
+            self.assertIn("APIFY_FLIPKART_TASK_ID", self.post(FLIPKART).json()["detail"])
         with patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **options: ApifyClient(
             token, transport=httpx.MockTransport(FakeTransport(start_code=429)), **options,
         )), patch("backend.main.load_snapshot") as snapshot:
@@ -401,11 +399,10 @@ class LiveMarketplaceApiTests(unittest.TestCase):
         loopback = TestClient(app, client=("127.0.0.1", 50000))
         self.addCleanup(loopback.close)
         with patch.dict(os.environ, {
-            "APIFY_LOCAL_PILOT": "true", "APIFY_AUTHORIZED_MARKETPLACES": "",
+            "APIFY_LOCAL_PILOT": "true",
         }), patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **options: ApifyClient(
             token, transport=httpx.MockTransport(transport), **options,
         )):
-            self.assertEqual(self.post(AMAZON).status_code, 503)  # Original client's peer is external.
             self.assertEqual(loopback.post("/api/analyze/url/live", data={"url": AMAZON}).status_code, 403)
 
             def run():
@@ -448,7 +445,7 @@ class LiveMarketplaceApiTests(unittest.TestCase):
         self.addCleanup(loopback.close)
         provider = CompletedRunTransport()
         with patch.dict(os.environ, {
-            "APIFY_LOCAL_PILOT": "true", "APIFY_AUTHORIZED_MARKETPLACES": "",
+            "APIFY_LOCAL_PILOT": "true",
             "APIFY_LOCAL_PILOT_COMPLETED_RUN_ID": "TestRun0001",
         }), patch("backend.acquisition_jobs.ApifyClient", side_effect=lambda token, **options: ApifyClient(
             token, transport=httpx.MockTransport(provider), **options,

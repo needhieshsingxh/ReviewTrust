@@ -38,8 +38,7 @@ class AcquisitionJobSafetyTests(unittest.TestCase):
         }))
         self.client = self.enterContext(TestClient(app))
         self.enterContext(ensure_test_bundle(app, amazon_cutoff=True))
-        user, self.owner = register(self.client, "JobOwner")
-        self.operator_id = user["id"]
+        _, self.owner = register(self.client, "JobOwner")
 
     def start(self, url=AMAZON):
         return self.client.post("/api/analyze/url/live", headers=self.owner, data={"url": url})
@@ -77,8 +76,6 @@ class AcquisitionJobSafetyTests(unittest.TestCase):
     def test_enrichednow_preflight_vs_paid_exception_and_ambiguous_start(self):
         with patch.dict(os.environ, {
             **ENRICHED_SETTINGS, "ENRICHEDNOW_DAILY_UNITS": "10",
-            "ENRICHEDNOW_PILOT_ACCOUNT_IDS": self.operator_id,
-            "ENRICHEDNOW_PILOT_PRODUCT_URLS": f"{AMAZON},{FLIPKART}",
         }):
             # Non-billable preflight failure releases active lock so operator can retry after fix.
             preflight_fail = EnrichedTransport(price_change=True)
@@ -178,7 +175,7 @@ class AcquisitionJobSafetyTests(unittest.TestCase):
         )):
             with patch("backend.apify_reviews.ApifyClient.preflight_pilot") as preflight:
                 with patch.dict(os.environ, {
-                    "APIFY_LOCAL_PILOT": "true", "APIFY_AUTHORIZED_MARKETPLACES": "",
+                    "APIFY_LOCAL_PILOT": "true",
                     "APIFY_LOCAL_PILOT_SOURCE_BASIS": "Private test basis",
                 }):
                     def block_preflight(*_args, **_kwargs):
