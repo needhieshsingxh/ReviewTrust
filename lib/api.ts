@@ -148,19 +148,33 @@ export function mapAnalysis(result: ApiAnalysisResult): AnalysisResult {
 
 export const SESSION_EXPIRED = "reviewtrust:session-expired";
 
+class RequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+function requestFailureMessage(status: number) {
+  if (status === 401) return "Sign in to continue.";
+  if (status === 429) return "Too many requests. Wait a moment and try again.";
+  if (status === 504) return "ReviewTrust took too long to respond. Try again shortly.";
+  if (status >= 500) return "ReviewTrust is temporarily unavailable. Try again shortly.";
+  return "ReviewTrust could not complete this request. Check your input and try again.";
+}
+
 export async function request(path: string, init?: RequestInit, privateRequest = true) {
   let response: Response;
   try {
     response = await fetch(`/api/reviewtrust/${path}`, { ...init, credentials: "same-origin", cache: "no-store" });
   } catch (error) {
     if (init?.signal?.aborted) throw error;
-    throw new Error("Could not reach ReviewTrust. Check that the frontend and backend are running.");
+    throw new Error("Could not reach ReviewTrust. Check your connection and try again.");
   }
   if (!response.ok) {
     if (response.status === 401 && privateRequest) window.dispatchEvent(new Event(SESSION_EXPIRED));
     const payload = await response.json().catch(() => null);
-    if (typeof payload?.detail === "string") throw new Error(payload.detail);
-    throw new Error(`ReviewTrust returned HTTP ${response.status}. Check that the backend is running and try again.`);
+    const message = typeof payload?.detail === "string" ? payload.detail : requestFailureMessage(response.status);
+    throw new RequestError(response.status, message);
   }
   return response;
 }
@@ -190,7 +204,7 @@ export function retrievalMessage(progress: AnalysisProgress) {
   switch (progress.stage) {
     case "queued": return `Request queued for ${progress.marketplace}. Up to ${progress.reviewLimit} reviews.`;
     case "starting": return `Preparing the retrieval request with ${progress.provider ?? "the review provider"}.`;
-    case "running": return `${progress.provider ?? "Provider"} run status ${progress.providerStatus ?? "pending"}.`;
+    case "running": return `${progress.provider ?? "The review provider"} is retrieving the review sample.`;
     case "retrieving": return "Reading the provider’s review sample.";
     case "cached": return `Loaded ${progress.retrievedCount} reviews from a recent authorized retrieval.`;
     case "screening": return `Screening ${progress.retrievedCount} usable reviews and saving the result.`;
@@ -203,14 +217,27 @@ export function retrievalMessage(progress: AnalysisProgress) {
     case "saved": return "Analysis saved.";
     case "complete": return "Review retrieval and screening completed.";
     case "cancelled": return ("detail" in progress && progress.detail) || "This analysis was cancelled.";
-    case "failed": return progress.detail ?? "Review retrieval failed.";
+    case "failed": {
+      if (progress.reconciliationRequired) {
+        return "The previous retrieval may still be running. Check History later before submitting this product again.";
+      }
+      return progress.detail ?? "The review provider could not return a usable sample. Attach an authorized CSV to continue.";
+    }
   }
 }
 
 async function submitLiveUrl(url: string, onProgress?: (progress: RetrievalProgress) => void, signal?: AbortSignal) {
   const form = new FormData();
   form.append("url", url);
-  const start = await request("analyze/url/live", { method: "POST", body: form, signal });
+  let start: Response;
+  try {
+    start = await request("analyze/url/live", { method: "POST", body: form, signal });
+  } catch (error) {
+    if (error instanceof RequestError && error.status === 503) {
+      throw new Error("Live retrieval is unavailable for this product right now. You can analyze a permitted review export with Authorized CSV.");
+    }
+    throw error;
+  }
   let job = await start.json() as RetrievalProgress;
   const deadline = Date.now() + 7 * 60 * 1000;
 

@@ -25,6 +25,15 @@ const MARKETPLACE_LABELS: Readonly<Record<string, string>> = {
   "amazon.in": "Amazon India", "amazon.com": "Amazon.com", "flipkart.com": "Flipkart",
 };
 
+const REVIEW_CSV_TEMPLATE = "data:text/csv;charset=utf-8,review_text%2Crating%2Cproduct_id%0D%0A";
+
+function reviewCsvError(file: File) {
+  if (!file.name.toLowerCase().endsWith(".csv")) return "Choose a file with a .csv extension.";
+  if (!file.size) return "This CSV is empty. Add at least one review and upload it again.";
+  if (file.size > 2_000_000) return "This CSV is larger than 2 MB. Split it into smaller files.";
+  return null;
+}
+
 function AnalyzeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -39,6 +48,7 @@ function AnalyzeContent() {
   const [productUrl, setProductUrl] = useState("");
   const productUrlInput = useRef<HTMLInputElement>(null);
   const [urlFile, setUrlFile] = useState<File>();
+  const [urlFileError, setUrlFileError] = useState<string | null>(null);
   const [urlSourceChoice, setUrlSource] = useState<string>();
   const [archiveAvailable, setArchiveAvailable] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -65,7 +75,7 @@ function AnalyzeContent() {
 
   const hostname = URL.canParse(productUrl) ? new URL(productUrl).hostname.replace(/^www\./, "") : "";
   const marketplaceLabel = Object.hasOwn(MARKETPLACE_LABELS, hostname) ? MARKETPLACE_LABELS[hostname] : undefined;
-  const defaultSource = archiveAvailable && (!hostname || hostname === "amazon.com") ? "archive" : "live";
+  const defaultSource = archiveAvailable && (!hostname || hostname === "amazon.com") ? "archive" : "csv";
   const urlSource = urlSourceChoice ?? defaultSource;
 
   useEffect(() => {
@@ -130,13 +140,9 @@ function AnalyzeContent() {
     if (!file) return;
     setFormError(null);
     setIsDemoCsv(false);
-    if (!file.name.toLowerCase().endsWith(".csv") || file.size > 2_000_000) {
-      setCsvError("Select a .csv file of 2 MB or less.");
-      setCsvFile(null);
-      return;
-    }
-    setCsvError(null);
-    setCsvFile(file);
+    const validationError = reviewCsvError(file);
+    setCsvError(validationError);
+    setCsvFile(validationError ? null : file);
   };
 
   const handleUseDemoCsv = () => {
@@ -147,7 +153,7 @@ function AnalyzeContent() {
   };
 
   const launch = (input: AnalysisInput) => {
-    if (working) return;
+    if (working || submitted.current) return;
     setFormError(null);
     if (input.kind === "manual" && input.reviews.some((review) => !review.review_text.trim())) {
       setFormError("Fill in the text for each review or remove the empty rows.");
@@ -238,9 +244,15 @@ function AnalyzeContent() {
         {retrievalProgress ? retrievalMessage(retrievalProgress) : isLiveRequest ? "Checking the live provider configuration." : "Preparing the review input."}
       </p>}
       {formError && (
-        <div role="alert" className="mb-6 p-4 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+        <div role="alert" className="mb-6 p-4 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex flex-wrap items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{formError}</span>
+          {activeTab === "url" && urlSource === "live" && !working && (
+            <button type="button" className="shrink-0 font-medium underline"
+              onClick={() => { setUrlSource("csv"); setFormError(null); }}>
+              Use authorized CSV
+            </button>
+          )}
         </div>
       )}
 
@@ -533,7 +545,7 @@ function AnalyzeContent() {
               {urlSource === "archive"
                 ? "Match an Amazon.com product to dated reviews in the historical research archive."
                 : urlSource === "live"
-                ? "Retrieve reviews through the configured provider for Amazon India or Flipkart."
+                ? "Live retrieval requires a configured review feed with permission for the marketplace."
                 : urlSource === "csv" ? "Attach a permitted review export for this product."
                 : "Look up a permitted snapshot installed by the operator."}
             </p>
@@ -558,11 +570,34 @@ function AnalyzeContent() {
             </select>
           </div>
           {urlSource === "csv" && (
-            <label className="block text-xs font-medium text-muted-foreground">
-              Authorized review CSV
-              <input required type="file" accept=".csv,text/csv" className="mt-1 block max-w-full"
-                onChange={(event) => setUrlFile(event.target.files?.[0])} />
-            </label>
+            <div className="space-y-2">
+              <label htmlFor="product-review-csv" className="block text-xs font-medium text-muted-foreground">
+                Authorized review CSV
+              </label>
+              <p id="product-csv-guidance" className="text-sm text-muted-foreground">
+                Include <code>review_text</code> and a whole-number <code>rating</code> from 1 to 5.
+                If supplied, <code>product_id</code> must match the URL. Limit 300 reviews and 2 MB.
+              </p>
+              <a className="inline-block text-sm font-medium text-primary underline"
+                href={REVIEW_CSV_TEMPLATE} download="reviewtrust-authorized-reviews.csv">
+                Download blank CSV template
+              </a>
+              <input id="product-review-csv" required={!urlFile} type="file" accept=".csv,text/csv" className="block max-w-full"
+                aria-invalid={!!urlFileError}
+                aria-describedby={urlFileError ? "product-csv-guidance product-csv-error" : "product-csv-guidance"}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  const validationError = file ? reviewCsvError(file) : null;
+                  setFormError(null);
+                  setUrlFileError(validationError);
+                  setUrlFile(validationError ? undefined : file);
+                  if (validationError) event.target.value = "";
+                }} />
+              {urlFile && <p className="break-all text-sm text-muted-foreground">Selected: {urlFile.name}</p>}
+              {urlFileError && <p id="product-csv-error" role="alert" className="text-sm text-rose-700 dark:text-rose-400">
+                {urlFileError}
+              </p>}
+            </div>
           )}
           <div className="flex justify-end">
             <button type="submit" disabled={working} className="min-h-11 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
