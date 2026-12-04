@@ -3,6 +3,7 @@
 import json
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from pymongo import MongoClient
 
 from backend.apify_reviews import AcquisitionError
+from backend.acquisition_jobs import reserve_budget
 from backend.enrichednow_reviews import EnrichedClient, EnrichedSettings, choose_enriched, normalize_records
 from backend.intake import normalize_marketplace_url
 from backend.main import app
@@ -58,10 +60,13 @@ class Transport:
         self.queued = queued
         self.recorder = []
         self.active = None
+        self.quota = {"X-Units-Limit": "1000", "X-Units-Remaining": "1000", "X-Units-Topup": "0"}
 
     def __call__(self, request):
         self.recorder.append(request)
         path = request.url.path
+        if path == "/v1/runs/summary":
+            return httpx.Response(200, headers=self.quota, json={})
         if path.startswith("/v1/scrapers/"):
             scraper = path.split("/")[3]
             units = 5 if scraper == "amazon.reviews" else 1
@@ -109,10 +114,10 @@ class ContractTests(unittest.TestCase):
         requests = transport.recorder
         self.assertTrue(all(req.url.host == "api.enrichednow.com" for req in requests))
         self.assertTrue(all(req.headers["Authorization"] == f"Bearer {TOKEN}" for req in requests))
-        self.assertEqual([req.method for req in requests], ["GET", "POST", "POST", "GET", "GET"])
-        self.assertEqual(requests[1].headers["Idempotency-Key"], requests[2].headers["Idempotency-Key"])
-        self.assertEqual(requests[1].content, requests[2].content)
-        self.assertEqual(json.loads(requests[1].content), {"input": {
+        self.assertEqual([req.method for req in requests], ["GET", "GET", "POST", "POST", "GET", "GET"])
+        self.assertEqual(requests[2].headers["Idempotency-Key"], requests[3].headers["Idempotency-Key"])
+        self.assertEqual(requests[2].content, requests[3].content)
+        self.assertEqual(json.loads(requests[2].content), {"input": {
             "asin": "B08N5WRWNW", "marketplace": "in", "max_results": 5,
         }})
         self.assertEqual(requests[-1].url.params["limit"], "100")
@@ -145,10 +150,10 @@ class ContractTests(unittest.TestCase):
 
     def test_provider_failures_stop_without_records_or_redirects(self):
         for transport, status, requests in (
-            (Transport(price_change=True), 503, 1), (Transport(start_code=402), 503, 2),
-            (Transport(start_code=429), 429, 2), (Transport(start_code=307), 502, 2),
-            (Transport(status="unsupported"), 422, 2), (Transport(status="failed"), 502, 2),
-            (Transport(status="cancelled"), 502, 2),
+            (Transport(price_change=True), 503, 1), (Transport(start_code=402), 503, 3),
+            (Transport(start_code=429), 429, 3), (Transport(start_code=307), 502, 3),
+            (Transport(status="unsupported"), 422, 3), (Transport(status="failed"), 502, 3),
+            (Transport(status="cancelled"), 502, 3),
         ):
             with self.subTest(status=status), self.assertRaises(AcquisitionError) as error:
                 try:
@@ -156,6 +161,18 @@ class ContractTests(unittest.TestCase):
                 finally:
                     self.assertEqual(len(transport.recorder), requests)
             self.assertEqual(error.exception.status, status)
+
+    def test_free_allowance_check_stops_before_submission(self):
+        for key, value, status in (
+            ("X-Units-Remaining", "4", 429), ("X-Units-Topup", "1", 503),
+            ("X-Units-Limit", "5000", 503), ("X-Units-Topup", "unknown", 503),
+        ):
+            transport = Transport()
+            transport.quota[key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(AcquisitionError) as error:
+                self.collect(transport)
+            self.assertEqual(error.exception.status, status)
+            self.assertEqual([request.method for request in transport.recorder], ["GET", "GET"])
 
 
 @unittest.skipUnless(
@@ -180,6 +197,24 @@ class LiveEndpointTests(unittest.TestCase):
 
     def start(self, url):
         return self.client.post("/api/analyze/url/live", data={"url": url}, headers=self.owner)
+
+    def test_daily_and_monthly_reservation_limits(self):
+        with patch.dict(os.environ, {"ENRICHEDNOW_DAILY_UNITS": "50"}):
+            settings = EnrichedSettings.from_env()
+        ledger = self.db.marketplace_budget
+        instant = datetime(2040, 1, 1, tzinfo=timezone.utc)
+        for _ in range(10):
+            reserve_budget(ledger, settings, instant, enriched_units=5)
+        with self.assertRaisesRegex(AcquisitionError, "daily"):
+            reserve_budget(ledger, settings, instant, enriched_units=1)
+        month = {"_id": "enrichednow:month:2040-01"}
+        ledger.update_one(month, {"$set": {"reserved": 995}})
+        next_day = instant + timedelta(days=1)
+        reserve_budget(ledger, settings, next_day, enriched_units=5)
+        with self.assertRaisesRegex(AcquisitionError, "monthly"):
+            reserve_budget(ledger, settings, next_day, enriched_units=1)
+        self.assertEqual(ledger.find_one(month)["reserved"], 1000)
+        reserve_budget(ledger, settings, instant.replace(month=2), enriched_units=5)
 
     def test_switch_controls_availability_before_contact_or_reservation(self):
         with patch("backend.acquisition_jobs.EnrichedClient") as provider:

@@ -12,7 +12,7 @@ from .apify_reviews import (
     AcquisitionError, ApifyClient, MAX_RESPONSE_BYTES, PILOT_OUTPUT_ALLOWANCE, PILOT_RESPONSE_BYTES,
     nonnegative_int, normalize_reviews, number, require_pilot_source,
 )
-from .enrichednow_reviews import EnrichedClient, normalize_records
+from .enrichednow_reviews import MONTHLY_FREE_UNITS, EnrichedClient, normalize_records
 from .multilingual import analyze_multilingual
 from .schemas import Review, prepare_reviews
 
@@ -43,20 +43,30 @@ def reserve_budget(ledger, settings, now=None, *, enriched_units=None, apify_rea
         run_budget = PILOT_OUTPUT_ALLOWANCE
     if enriched_units is not None:
         day = f"enrichednow:{day}"
+    reserve_units(ledger, day, settings.daily_budget, run_budget, now + timedelta(days=7),
+                  f"The deployment's daily {provider} spending allowance is reserved. Try again after the UTC date changes.")
+    if enriched_units is not None:
+        # Keep the daily reservation on failure. Each counter is atomic and neither can overspend.
+        month = f"enrichednow:month:{now:%Y-%m}"
+        reserve_units(ledger, month, MONTHLY_FREE_UNITS, run_budget, now + timedelta(days=40),
+                      "The deployment's monthly EnrichedNow allowance is reserved. Try again next UTC month.")
+
+
+def reserve_units(ledger, key, limit, units, expires, error):
     try:
         ledger.update_one(
-            {"_id": day}, {"$setOnInsert": {"reserved": 0, "expiresAt": now + timedelta(days=7)}},
+            {"_id": key}, {"$setOnInsert": {"reserved": 0, "expiresAt": expires}},
             upsert=True,
         )
     except DuplicateKeyError:
         # Another worker created this date's counter first.
         pass
     result = ledger.update_one(
-        {"_id": day, "reserved": {"$lte": settings.daily_budget - run_budget}},
-        {"$inc": {"reserved": run_budget}},
+        {"_id": key, "reserved": {"$lte": limit - units}},
+        {"$inc": {"reserved": units}},
     )
     if not result.modified_count:
-        raise AcquisitionError(429, f"The deployment's daily {provider} spending allowance is reserved. Try again after the UTC date changes.")
+        raise AcquisitionError(429, error)
 
 
 def cache_key(product, plan):

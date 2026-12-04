@@ -21,6 +21,7 @@ from .marketplaces import MARKETPLACE_ADAPTERS
 from .schemas import MAX_BATCH_TEXT, Review
 
 API_ROOT = "https://api.enrichednow.com/v1/"
+MONTHLY_FREE_UNITS = 1000
 RUN_ID = re.compile(r"run_[a-f0-9]{24}")
 REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
 ACTIVE = {"queued", "running"}
@@ -41,7 +42,7 @@ class EnrichedSettings:
             return cls(
                 os.environ.get("ENRICHEDNOW_API_KEY", "").strip(),
                 env_int("ENRICHEDNOW_REVIEW_LIMIT", 5, 1, 5),
-                env_int("ENRICHEDNOW_DAILY_UNITS", 10, 1, 10),
+                env_int("ENRICHEDNOW_DAILY_UNITS", 50, 1, 50),
                 env_int("ENRICHEDNOW_RUN_TIMEOUT_SECONDS", 120, 75, 300),
             )
         except ValueError as error:
@@ -75,7 +76,7 @@ class EnrichedClient:
     def close(self):
         self.http.close()
 
-    def request(self, method, path, deadline, *, read_limit=12, **options):
+    def request(self, method, path, deadline, *, read_limit=12, response_headers=None, **options):
         submitting = method == "POST" and path.endswith("/runs")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -97,6 +98,8 @@ class EnrichedClient:
                     }
                     status, detail = errors.get(code, (502, f"EnrichedNow returned HTTP {code}."))
                     raise AcquisitionError(status, detail, uncertain=submitting and (code == 409 or code >= 500))
+                if response_headers is not None:
+                    response_headers.update(response.headers)
                 data = bytearray()
                 for chunk in response.iter_bytes():
                     if time.monotonic() >= deadline:
@@ -114,6 +117,21 @@ class EnrichedClient:
         except (httpx.HTTPError, ValueError, RecursionError) as error:
             raise AcquisitionError(502, "The EnrichedNow response could not be read.", uncertain=submitting) from error
 
+    def check_free_allowance(self, units, deadline):
+        headers = httpx.Headers()
+        self.request("GET", "runs/summary", deadline, response_headers=headers)
+        try:
+            limit = int(headers["X-Units-Limit"])
+            remaining = int(headers["X-Units-Remaining"])
+            topup = int(headers["X-Units-Topup"])
+        except (KeyError, ValueError) as error:
+            raise AcquisitionError(503, "EnrichedNow did not confirm the free monthly allowance.") from error
+        if limit != MONTHLY_FREE_UNITS or not 0 <= remaining <= limit or topup != 0:
+            raise AcquisitionError(503, "EnrichedNow is not reporting the expected free allowance without top-ups.")
+        if remaining < units:
+            raise AcquisitionError(429, "The EnrichedNow free monthly allowance is nearly exhausted.")
+        return remaining
+
     def collect(self, plan, settings, update, job_id, *, on_paid_start=None, on_run=None):
         deadline = time.monotonic() + settings.run_timeout
         scraper = self.request("GET", f"scrapers/{plan.reference}", deadline)
@@ -123,6 +141,7 @@ class EnrichedClient:
                 or nonnegative_int(scraper.get("units_per_request")) != plan.run_units
                 or scraper.get("units_per_record") is not None or scraper.get("units_per_page") is not None):
             raise AcquisitionError(503, "EnrichedNow scraper availability, version or pricing changed. Verify it before running.")
+        self.check_free_allowance(plan.run_units, deadline)
         update("starting")
         if on_paid_start is not None:
             on_paid_start()
