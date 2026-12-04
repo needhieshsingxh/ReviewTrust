@@ -41,7 +41,7 @@ class EnrichedSettings:
         try:
             return cls(
                 os.environ.get("ENRICHEDNOW_API_KEY", "").strip(),
-                env_int("ENRICHEDNOW_REVIEW_LIMIT", 5, 1, 5),
+                env_int("ENRICHEDNOW_REVIEW_LIMIT", 5, 1, 50),
                 env_int("ENRICHEDNOW_DAILY_UNITS", 50, 1, 50),
                 env_int("ENRICHEDNOW_RUN_TIMEOUT_SECONDS", 120, 75, 300),
             )
@@ -61,9 +61,11 @@ def choose_enriched(settings, product):
     adapter = MARKETPLACE_ADAPTERS[product.site]
     if not settings.token:
         raise AcquisitionError(503, "Set ENRICHEDNOW_API_KEY in the backend environment.")
-    body = ({"asin": product.product_id, "marketplace": "in", "max_results": settings.review_limit}
-            if product.site == "amazon.in" else {"url": product.url})
-    return EnrichedPlan(adapter.scraper, settings.review_limit, adapter.units, body)
+    if product.site == "amazon.in":
+        return EnrichedPlan(adapter.scraper, settings.review_limit, adapter.units, {
+            "asin": product.product_id, "marketplace": "in", "max_results": settings.review_limit,
+        })
+    return EnrichedPlan(adapter.scraper, min(settings.review_limit, 5), adapter.units, {"url": product.url})
 
 
 class EnrichedClient:

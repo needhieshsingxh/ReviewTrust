@@ -97,6 +97,14 @@ class Transport:
 
 
 class ContractTests(unittest.TestCase):
+    def test_amazon_limit_increases_without_changing_unit_price(self):
+        with patch.dict(os.environ, {**SETTINGS, "ENRICHEDNOW_REVIEW_LIMIT": "50"}):
+            settings = EnrichedSettings.from_env()
+        amazon = choose_enriched(settings, normalize_marketplace_url(AMAZON))
+        flipkart = choose_enriched(settings, normalize_marketplace_url(FLIPKART))
+        self.assertEqual((amazon.limit, amazon.provider_input["max_results"], amazon.run_units), (50, 50, 5))
+        self.assertEqual((flipkart.limit, flipkart.run_units), (5, 1))
+
     def collect(self, transport, url=AMAZON):
         with patch.dict(os.environ, SETTINGS):
             settings = EnrichedSettings.from_env()
@@ -225,7 +233,7 @@ class LiveEndpointTests(unittest.TestCase):
                 self.assertTrue(all(not source["live"] for source in self.client.get(sources, headers=self.owner).json()["marketplaces"]))
                 for url in (AMAZON, FLIPKART):
                     self.assertEqual(self.start(url).status_code, 503)
-            with patch.dict(os.environ, {"ENRICHEDNOW_REVIEW_LIMIT": "6"}):
+            with patch.dict(os.environ, {"ENRICHEDNOW_REVIEW_LIMIT": "51"}):
                 self.assertEqual(self.start(AMAZON).status_code, 503)
             provider.assert_not_called()
         self.assertEqual(self.db.marketplace_jobs.count_documents({}), 0)

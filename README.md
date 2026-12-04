@@ -138,7 +138,7 @@ cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduce
 | `REVIEWTRUST_LIVE_RETRIEVAL_ENABLED` | `false` | Enables live product URL retrieval using the configured provider |
 | `REVIEWTRUST_LIVE_PROVIDER` | `auto` | Prefer EnrichedNow when its key is configured. Set `enrichednow` or `apify` to choose only that provider |
 | `ENRICHEDNOW_API_KEY` | Unset | Server-only EnrichedNow API key |
-| `ENRICHEDNOW_REVIEW_LIMIT` | `5` | Maximum reviews per live run, from 1 to 5. Flipkart returns the page's embedded reviews and ReviewTrust applies the cap |
+| `ENRICHEDNOW_REVIEW_LIMIT` | `5` | Requested Amazon India review limit, from 1 to 50. Flipkart's initial analysis stays capped at five |
 | `ENRICHEDNOW_DAILY_UNITS` | `50` | Deployment-wide UTC-day reservations in MongoDB, from 1 to 50, with an additional 1,000-unit UTC-month cap. Amazon India reserves 5 units and Flipkart 1 unit per run |
 | `ENRICHEDNOW_RUN_TIMEOUT_SECONDS` | `120` | Deadline for provider requests and polling, 75 to 300 seconds |
 | `APIFY_API_TOKEN` | Unset | Server-only Apify API token with access to the selected Actor or task and its outputs |
