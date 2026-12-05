@@ -66,7 +66,10 @@ try {
       await inspect(page, path, label, device, heading(title));
       if (label === "analyze") {
         assert.equal(await main.getByLabel("Review source", { exact: true }).count(), 0);
-        await main.getByRole("list", { name: "Marketplace availability" }).waitFor();
+        const marketplaces = main.getByRole("list", { name: "Marketplace availability" });
+        await marketplaces.waitFor();
+        assert.equal(await marketplaces.getByRole("listitem").count(), 8);
+        assert.equal(await marketplaces.getByText(/Amazon US|Myntra/).count(), 0);
         await main.getByRole("button", { name: "Manual Reviews" }).click();
         await main.getByRole("heading", { name: "Manual Review Input" }).waitFor();
         await main.getByRole("button", { name: "CSV Upload" }).click();

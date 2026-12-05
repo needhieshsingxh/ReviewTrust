@@ -36,8 +36,6 @@ const marketplaceLabels = [
   { site: "wayfair.com", label: "Wayfair" },
   { site: "meesho.com", label: "Meesho" },
   { site: "nykaa.com", label: "Nykaa" },
-  { site: "amazon.com", label: "Amazon US" },
-  { site: "myntra.com", label: "Myntra" },
 ];
 
 function reviewCsvError(file: File) {
