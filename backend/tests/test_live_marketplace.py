@@ -135,6 +135,49 @@ class CompletedRunTransport:
         raise AssertionError(path)
 
 
+class NativeActorTests(unittest.TestCase):
+    def test_meesho_and_nykaa_use_individual_rows_and_reject_other_variants(self):
+        with patch.dict(os.environ, {**SETTINGS, "APIFY_MEESHO_TASK_ID": "FixtureMeeshoTask",
+                                      "APIFY_NYKAA_TASK_ID": "FixtureNykaaTask"}):
+            settings = ApifySettings.from_env()
+        meesho = normalize_marketplace_url("https://www.meesho.com/example/p/1a2b3c?tracking=1")
+        plan = choose_provider(settings, meesho)
+        self.assertEqual(plan.actor_input["productUrls"], [meesho.url])
+        self.assertFalse(plan.actor_input["proxyConfiguration"]["useApifyProxy"])
+        sample = {"productId": "1a2b3c", "productUrl": meesho.url, "reviewId": 44,
+                  "rating": 4, "comment": "Fixture review.", "authorName": "Fixture display name"}
+        records, _, _ = normalize_reviews([sample, sample], meesho, plan.limit)
+        self.assertEqual(len(records), 1)
+        self.assertIsNone(records[0].reviewer_id)
+
+        nykaa = normalize_marketplace_url("https://www.nykaa.com/example/p/1234567?skuId=7654321")
+        plan = choose_provider(settings, nykaa)
+        self.assertEqual(plan.actor_input["startUrls"], [{"url": nykaa.url}])
+        self.assertTrue(plan.actor_input["includeReviews"])
+        sample = {"type": "review", "productId": "1234567", "productUrl": nykaa.url.split("?")[0],
+                  "shadeId": "7654321", "reviewId": "five", "rating": 5, "text": "Fixture review."}
+        records, _, _ = normalize_reviews(
+            [{**sample, "type": "product"}, {**sample, "shadeId": "1111111"}, sample], nykaa, plan.limit,
+        )
+        self.assertEqual([(r.rating, r.product_id) for r in records], [(5, "1234567:7654321")])
+
+    def test_native_task_rejects_the_wrong_actor_before_start(self):
+        with patch.dict(os.environ, {**SETTINGS, "APIFY_MEESHO_TASK_ID": "FixtureMeeshoTask"}):
+            settings = ApifySettings.from_env()
+        plan = choose_provider(settings, normalize_marketplace_url("https://www.meesho.com/example/p/1a2b3c"))
+        methods = []
+
+        def transport(request):
+            methods.append(request.method)
+            return httpx.Response(200, json={"data": {"actId": "WrongActor"}})
+
+        client = ApifyClient(TOKEN, transport=httpx.MockTransport(transport))
+        self.addCleanup(client.close)
+        with self.assertRaisesRegex(AcquisitionError, "different review Actor"):
+            client.collect(plan, settings, lambda *args, **kwargs: None)
+        self.assertEqual(methods, ["GET"])
+
+
 class ProviderTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, SETTINGS))
@@ -162,7 +205,7 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(choose_provider(production, self.amazon).limit, 5)
             with self.assertRaisesRegex(AcquisitionError, "APIFY_FLIPKART_TASK_ID"):
                 choose_provider(production, flipkart)
-        with self.assertRaisesRegex(AcquisitionError, "Amazon India"):
+        with self.assertRaisesRegex(AcquisitionError, "unavailable"):
             choose_provider(self.settings, normalize_marketplace_url("https://www.amazon.com/dp/B08N5WRWNW"))
         for url in (AMAZON.replace("www.amazon.in", "www.amazon.in.attacker.org"),
                     AMAZON.replace("www.amazon.in", "www.amazon.in@attacker.org"),

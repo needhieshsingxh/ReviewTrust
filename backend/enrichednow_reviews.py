@@ -26,6 +26,17 @@ RUN_ID = re.compile(r"run_[a-f0-9]{24}")
 REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
 ACTIVE = {"queued", "running"}
 TERMINAL = {"ok", "partial", "failed", "unsupported", "cancelled"}
+PAGED_REVIEWS = {
+    "aliexpress.com": ("product_id", 50, "date"),
+    "walmart.com": ("item_id", 10, "submitted"),
+    "target.com": ("tcin", 50, "submitted"),
+}
+SAMPLE_SCOPES = {
+    "aliexpress.reviews": "One page of AliExpress product reviews. Product results may include several variants.",
+    "walmart.reviews": "The first Walmart review page, up to ten reviews.",
+    "target.reviews": "The first Target review page. The listing may include reviews of related variants.",
+    "wayfair.product": "The first reviews shown on the Wayfair product page. Some reviews describe other options.",
+}
 SCOPE = "Reviews visible on the product page at retrieval time. The sample may cover only a small share of all reviews."
 
 
@@ -67,8 +78,9 @@ def choose_enriched(settings, product):
         return EnrichedPlan(adapter.scraper, settings.review_limit, adapter.units, {
             "asin": product.product_id, "marketplace": "in", "max_results": settings.review_limit,
         })
-    if product.site == "aliexpress.com":
-        return EnrichedPlan(adapter.scraper, 50, adapter.units, {"product_id": product.product_id, "page": 1})
+    if product.site in PAGED_REVIEWS:
+        field, limit, _ = PAGED_REVIEWS[product.site]
+        return EnrichedPlan(adapter.scraper, limit, adapter.units, {field: product.item_id, "page": 1})
     return EnrichedPlan(adapter.scraper, MAX_REVIEWS, adapter.units, {"url": product.url})
 
 
@@ -206,8 +218,7 @@ class EnrichedClient:
                 or "next_cursor" not in page or (cursor is not None and (not isinstance(cursor, str) or not cursor))
                 or (cursor is None and len(rows) != count) or (cursor is not None and len(rows) >= count)):
             raise AcquisitionError(502, "EnrichedNow returned expired or inconsistent records.", uncertain=True)
-        scope = ("One page of AliExpress product reviews. Product results may include several variants."
-                 if plan.reference == "aliexpress.reviews" else SCOPE)
+        scope = SAMPLE_SCOPES.get(plan.reference, SCOPE)
         if cursor is not None:
             scope += " The analysis covers the first available page of provider records."
         return rows, {
@@ -227,8 +238,9 @@ def timestamp(value):
 
 
 def matches_listing(row, product):
-    if product.site == "aliexpress.com":
-        return row.get("product_id") == product.product_id and nonnegative_int(row.get("page")) == 1
+    if product.site in PAGED_REVIEWS:
+        field, _, _ = PAGED_REVIEWS[product.site]
+        return row.get(field) == product.item_id and nonnegative_int(row.get("page")) == 1
     url = row.get("url")
     if not isinstance(url, str):
         return False
@@ -240,6 +252,10 @@ def matches_listing(row, product):
         return False
     if product.site == "amazon.in":
         return row.get("asin") == product.product_id and row.get("marketplace") in ("amazon.in", "in")
+    if product.site == "wayfair.com":
+        sku = row.get("sku")
+        return (isinstance(sku, str) and sku.upper() == product.item_id
+                and (product.product_id == product.item_id or observed.product_id == product.product_id))
     variant = row.get("product_id")
     return (
         isinstance(variant, str) and FLIPKART_ID.fullmatch(variant)
@@ -253,24 +269,26 @@ def normalize_records(rows, product, limit, finished_at):
     listings = [row for row in rows if isinstance(row, dict) and matches_listing(row, product)]
     amazon = product.site == "amazon.in"
     aliexpress = product.site == "aliexpress.com"
-    embedded = product.site == "flipkart.com"
+    wayfair = product.site == "wayfair.com"
+    embedded = wayfair or product.site == "flipkart.com"
     if len(listings) > 1 and embedded:
-        raise AcquisitionError(502, "EnrichedNow returned multiple matching Flipkart product records.")
+        raise AcquisitionError(502, "EnrichedNow returned multiple matching product records.")
     headline, listing = None, {}
     if listings and embedded:
         row = listings[0]
-        headline = optional_text(row.get("name"), 200)
+        headline = optional_text(row.get("title" if wayfair else "name"), 200)
         images = row.get("images")
         image = next((value for url in images if (value := listing_image(url))), None) if isinstance(images, list) else None
         listing = {key: value for key, value in {
             "listingRating": number(row.get("rating"), 0, 5), "listingImageUrl": image,
             "listingRatingCount": nonnegative_int(row.get("rating_count")),
             "listingReviewCount": nonnegative_int(row.get("review_count")),
-            "listingProductId": row["product_id"], "listingItemId": row["item_id"],
+            "listingProductId": row.get("sku" if wayfair else "product_id"),
+            "listingItemId": product.item_id if wayfair else row["item_id"],
         }.items() if value is not None}
     candidates = (listings[0].get("reviews") if listings else []) if embedded else listings
     if not isinstance(candidates, list):
-        raise AcquisitionError(502, "EnrichedNow returned an invalid Flipkart review list.")
+        raise AcquisitionError(502, "EnrichedNow returned an invalid product review list.")
     reviews, sources, signatures, identities = [], {}, set(), set()
     size = 0
     for row in candidates:
@@ -285,17 +303,28 @@ def normalize_records(rows, product, limit, finished_at):
         body = body.strip()
         if size + len(body) > MAX_BATCH_TEXT:
             continue
-        written = row.get("written" if amazon else "date" if aliexpress else "written_on")
+        date_field = PAGED_REVIEWS[product.site][2] if product.site in PAGED_REVIEWS else (
+            "written" if amazon else "date" if wayfair else "written_on"
+        )
+        written = row.get(date_field)
         date = review_date(written)
+        if wayfair and not date and isinstance(written, str):
+            try:
+                date = datetime.strptime(written, "%m/%d/%Y").date().isoformat()
+            except ValueError:
+                pass
         title = optional_text(row.get("title"), 200)
-        identity = optional_text(row.get("review_id"), 160) if not embedded else None
+        identity = optional_text(row.get("review_id"), 160) if product.site != "flipkart.com" else None
         normalized = " ".join(unicodedata.normalize("NFKC", body).casefold().split())
         signature = (normalized, int(stars), date, title)
         if (identity and identity in identities) or signature in signatures:
             continue
         key = json.dumps([product.site, product.product_id, identity or signature])
         review_id = "enrichednow-" + hashlib.sha256(key.encode()).hexdigest()[:32]
-        badge = row.get("verified_purchase") if amazon else None
+        badge = row.get("verified_purchase")
+        variant = row.get("variant") if aliexpress else (row.get("reviewed_tcin") or row.get("product_version"))
+        if wayfair and isinstance(row.get("options"), list):
+            variant = ", ".join(option for option in row["options"] if isinstance(option, str))
         try:
             body.encode("utf-8")
             review = Review(review_id=review_id, review_text=body, rating=int(stars), review_date=date,
@@ -306,9 +335,9 @@ def normalize_records(rows, product, limit, finished_at):
             continue
         reviews.append(review)
         sources[review_id] = {key: value for key, value in {
-            "title": title, "language": optional_text(row.get("language"), 40) if amazon else None,
+            "title": title, "language": optional_text(row.get("language"), 40),
             "written": optional_text(written, 120),
-            "variant": optional_text(row.get("variant"), 200) if aliexpress else None,
+            "variant": optional_text(variant, 200),
             "fetchedAt": timestamp(listings[0].get("fetched_at") if embedded else row.get("fetched_at")),
         }.items() if value is not None}
         size += len(body)

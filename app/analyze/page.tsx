@@ -31,6 +31,12 @@ const marketplaceLabels = [
   { site: "amazon.in", label: "Amazon India" },
   { site: "flipkart.com", label: "Flipkart" },
   { site: "aliexpress.com", label: "AliExpress" },
+  { site: "walmart.com", label: "Walmart" },
+  { site: "target.com", label: "Target" },
+  { site: "wayfair.com", label: "Wayfair" },
+  { site: "meesho.com", label: "Meesho" },
+  { site: "nykaa.com", label: "Nykaa" },
+  { site: "amazon.com", label: "Amazon US" },
   { site: "myntra.com", label: "Myntra" },
 ];
 
@@ -53,7 +59,7 @@ function AnalyzeContent() {
   const [csvError, setCsvError] = useState<string | null>(null);
   const [isDemoCsv, setIsDemoCsv] = useState(false);
   const [productUrl, setProductUrl] = useState("");
-  const [marketplaces, setMarketplaces] = useState<Marketplace[]>();
+  const [marketplaces, setMarketplaces] = useState<Marketplace[] | null>();
   const [formError, setFormError] = useState<string | null>(null);
   const [externalAvailable, setExternalAvailable] = useState(false);
   const [allowExternalTranslation, setAllowExternalTranslation] = useState(false);
@@ -66,7 +72,7 @@ function AnalyzeContent() {
     void request("analyze/url/sources", { signal: controller.signal }, false)
       .then((response) => response.json())
       .then((result) => { if (!controller.signal.aborted) setMarketplaces(result.marketplaces); })
-      .catch(() => {});
+      .catch(() => { if (!controller.signal.aborted) setMarketplaces(null); });
     return () => controller.abort();
   }, []);
   useEffect(() => {
@@ -553,16 +559,14 @@ function AnalyzeContent() {
               className="mt-1 min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 text-base text-foreground" />
           </label>
           {marketplace && <p role="status" className="text-sm text-muted-foreground">Detected marketplace · {marketplace.label}</p>}
-          <ul aria-label="Marketplace availability" className="grid gap-2 text-sm sm:grid-cols-2">
+          <ul aria-label="Marketplace availability" className="flex flex-wrap gap-2 text-xs">
             {marketplaceLabels.map(({ site, label }) => {
               const available = marketplaces?.some((item) => item.site === site && item.live);
-              const status = site === "amazon.in"
-                ? marketplaces && !available ? "Temporarily unavailable" : "Live retrieval verified"
-                : available ? "Live testing pending" : "Live retrieval unavailable";
+              const status = marketplaces === undefined ? "Checking" : available ? "Available" : "Unavailable";
               return (
-                <li key={site} className="flex flex-wrap items-baseline gap-x-2 rounded-md bg-muted/50 px-3 py-2">
+                <li key={site} className="flex items-baseline gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1.5">
                   <span className="font-medium">{label}</span>
-                  <span className="text-xs text-muted-foreground">{status}</span>
+                  <span className={available ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground"}>{status}</span>
                 </li>
               );
             })}

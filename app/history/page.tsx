@@ -9,7 +9,7 @@ import { deleteHistory, downloadReport, errorMessage, getHistory, type HistoryFi
 
 const PAGE_SIZE = 25;
 const MAX_SELECTED = 200;
-const MARKETPLACES = ["Amazon", "Flipkart", "Myntra", "AliExpress", "Manual Input", "Uploaded CSV", "Demonstration"];
+const MARKETPLACES = ["Amazon", "Flipkart", "Myntra", "AliExpress", "Walmart", "Target", "Wayfair", "Meesho", "Nykaa", "Manual Input", "Uploaded CSV", "Demonstration"];
 const control = "rounded-md border border-border px-3 py-1.5 text-sm font-medium hover:bg-muted disabled:opacity-50";
 const filterInput = "mt-1 w-full rounded-md border border-border bg-background px-2.5 py-2 text-sm";
 

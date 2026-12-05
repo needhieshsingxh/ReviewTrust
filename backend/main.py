@@ -500,25 +500,26 @@ def select_live_provider(request, site):
     peer = request.client.host if request.client else None
     pilot = (site == "amazon.in" and selected != "enrichednow"
              and local_pilot_enabled(request.app.state.auth.origin, peer))
-    if site == "myntra.com" and selected == "enrichednow":
-        raise AcquisitionError(503, "Myntra requires an Apify review task and auto or apify provider mode.")
-    if site == "aliexpress.com" and selected == "apify":
-        raise AcquisitionError(503, "AliExpress review retrieval uses EnrichedNow.")
-    if not pilot and MARKETPLACE_ADAPTERS[site].scraper and (selected == "enrichednow" or
-                      (selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip())):
+    if site == "amazon.com":
+        raise AcquisitionError(503, "Amazon US reviews are unavailable. Use Manual Reviews or CSV Upload.")
+    scraper = MARKETPLACE_ADAPTERS[site].scraper
+    if not pilot and scraper and (selected == "enrichednow" or
+            (selected == "auto" and os.environ.get("ENRICHEDNOW_API_KEY", "").strip())):
         settings = EnrichedSettings.from_env()
         if not settings.token:
             raise AcquisitionError(503, "EnrichedNow is missing its backend API key.")
         return "EnrichedNow", settings
+    if selected == "enrichednow" or (scraper and site not in {"amazon.in", "flipkart.com"}):
+        raise AcquisitionError(503, "The review provider for this marketplace is unavailable.")
     settings = ApifySettings.from_env(local_pilot=pilot)
     if not settings.token:
         raise AcquisitionError(503, "Apify is missing its backend API token.")
-    if site == "flipkart.com" and not settings.flipkart_task:
-        raise AcquisitionError(503, "Flipkart live retrieval requires APIFY_FLIPKART_TASK_ID for a configured review feed.")
-    if site == "myntra.com" and not settings.myntra_task:
-        raise AcquisitionError(503, "Myntra live retrieval requires APIFY_MYNTRA_TASK_ID for a configured review feed.")
-    if site == "aliexpress.com":
-        raise AcquisitionError(503, "AliExpress is missing its EnrichedNow API key.")
+    task = {
+        "flipkart.com": settings.flipkart_task, "myntra.com": settings.myntra_task,
+        "meesho.com": settings.meesho_task, "nykaa.com": settings.nykaa_task,
+    }
+    if site in task and not task[site]:
+        raise AcquisitionError(503, "No Apify review task is configured for this marketplace.")
     return "Apify", settings
 
 
@@ -693,7 +694,8 @@ def cancel_live_job(request: Request, owner: Owner, job_id: str):
     return live_status(request, owner, job_id)
 
 
-HistoryMarketplace = Literal["Amazon", "Flipkart", "Myntra", "AliExpress", "Manual Input", "Uploaded CSV", "Demonstration"]
+HistoryMarketplace = Literal["Amazon", "Flipkart", "Myntra", "AliExpress", "Walmart", "Target", "Wayfair", "Meesho", "Nykaa",
+                             "Manual Input", "Uploaded CSV", "Demonstration"]
 
 
 @app.get("/api/analyses")

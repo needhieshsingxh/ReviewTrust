@@ -149,6 +149,8 @@ cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduce
 | `APIFY_AMAZON_TASK_ID` | Unset | Optional licensed Amazon India task, in place of the pinned public Actor |
 | `APIFY_FLIPKART_TASK_ID` | Unset | Licensed Flipkart feed task required for automatic Flipkart analysis |
 | `APIFY_MYNTRA_TASK_ID` | Unset | Myntra task for an authorized feed using the existing Apify review task contract |
+| `APIFY_MEESHO_TASK_ID` | Unset | Task for an eligible Meesho source using `haketa/meesho-reviews-scraper` |
+| `APIFY_NYKAA_TASK_ID` | Unset | Task for an eligible Nykaa source using `silentflow/nykaa-scraper` |
 | `APIFY_REVIEW_LIMIT` | `5` | Maximum review rows per product, capped at five |
 | `APIFY_MAX_RUN_USD` | `0.50` | Per-run Apify charge limit sent with each Actor or task start |
 | `APIFY_DAILY_BUDGET_USD` | `2.00` | Application reservations per UTC day, shared by deployments using this MongoDB database |
@@ -184,6 +186,11 @@ For an authorized smoke test, check the provider's runs summary and available mo
 Both scrapers sample reviews visible on the product page. The dashboard separates usable reviews from analyzed reviews, discloses partial results, and shows listing totals when the provider has them. Marketplace text stays local, and EnrichedNow reports contain aggregates. Saved analyses, history, comparison, and downloads require no new provider calls.
 
 ### Apify
+
+
+The marketplace preview adds Walmart, Target and Wayfair to the EnrichedNow route. Walmart and Target take one review page with up to 10 and 50 records respectively. Wayfair uses the first reviews embedded in the product record and honors the selected `piid`. Each run reserves one unit under the existing EnrichedNow daily and monthly caps. Amazon US has no compatible EnrichedNow review endpoint. The local Amazon US archive is independent of live retrieval.
+
+Meesho and Nykaa use their native Apify dataset contracts with one product and at most five reviews. Use `auto` to route these tasks alongside EnrichedNow, and configure an operator-owned task with default input and an eligible source. Check that account billing is limited to existing free credits. Leave both variables blank until the source and task have been verified. The backend verifies Actor identity and pay-per-event pricing before starting, uses the existing charge and time limits, and requests only fields needed for review analysis. Meesho requests direct collection without an Apify proxy. If the source refuses collection, the run ends without an access workaround.
 
 **Local diagnostic.** Set `REVIEWTRUST_LIVE_RETRIEVAL_ENABLED=true` and `APIFY_LOCAL_PILOT=true` and use the existing `APIFY_API_TOKEN` in `~/.config/reviewtrust/.env`. Use `REVIEWTRUST_LIVE_PROVIDER=apify` or `auto`, set `REVIEWTRUST_PUBLIC_ORIGIN=http://127.0.0.1:3000`, and run both native startup commands above with their loopback bindings. Use the signed-in **Automatic retrieval** form. Keep both services private and avoid reverse proxies or tunnels. A source's published terms or a documented agreement still governs acquisition, storage, analysis, and report exports.
 

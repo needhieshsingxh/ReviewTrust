@@ -105,7 +105,7 @@ type ProductUrlInput = Extract<AnalysisInput, { url: string }>;
 
 export function comparisonUrl(raw: string, snapshot: boolean, local: boolean): { input: ProductUrlInput; key: string } {
   const url = raw.trim();
-  const message = "Enter a full HTTPS Amazon or Flipkart product URL.";
+  const message = "Enter a full HTTPS link to a supported product.";
   if (url.length > 2048 || /[\x00-\x20\x7f\\]/.test(url) || !/^https:\/\/(?:www\.)?[a-z0-9.]+\//i.test(url)) throw new Error(message);
   const parsed = new URL(url);
   const host = parsed.hostname.replace(/^www\./, "");
@@ -134,6 +134,29 @@ export function comparisonUrl(raw: string, snapshot: boolean, local: boolean): {
     if (!id) throw new Error(myntra ? "Use a Myntra product URL ending in /<style-id>/buy."
       : "Use an AliExpress product URL containing /item/<product-id>.html.");
     return { input: { kind: snapshot ? "url" : "live-url", url }, key: `${myntra ? "myntra.com" : "aliexpress.com"}:${id}` };
+  }
+  if (!snapshot && ((host === "amzn.in" && /^\/d\/[A-Za-z0-9_-]+\/?$/.test(parsed.pathname)) ||
+      (["amzn.to", "walmrt.us"].includes(host) && /^\/[A-Za-z0-9_-]+\/?$/.test(parsed.pathname)) ||
+      (host === "dl.flipkart.com" && /^\/s\/[A-Za-z0-9_-]+\/?$/.test(parsed.pathname)) ||
+      (host === "s.click.aliexpress.com" && /^\/e\/_[A-Za-z0-9_-]+\/?$/.test(parsed.pathname)))) {
+    return { input: { kind: "live-url", url }, key: `${host}:${parsed.pathname.replace(/\/$/, "")}` };
+  }
+  const paths: Record<string, [RegExp, string?]> = {
+    "walmart.com": [/^\/ip\/(?:[A-Za-z0-9._%~-]+\/)?([0-9]{1,20})\/?$/],
+    "target.com": [/^\/p\/(?:[A-Za-z0-9._%~-]+\/)?-\/A-([0-9]{4,12})\/?$/, "preselect"],
+    "wayfair.com": [/^\/(?:[A-Za-z0-9_-]+\/)+pdp\/[A-Za-z0-9._%~-]+-([A-Za-z]{1,6}[0-9]{4,15})\.html\/?$/, "piid"],
+    "meesho.com": [/^\/[A-Za-z0-9._%~-]+\/p\/([A-Za-z0-9]{4,16})\/?$/],
+    "nykaa.com": [/^\/(?:[A-Za-z0-9._%~-]+\/)?p\/([0-9]{4,16})\/?$/, "skuId"],
+  };
+  const path = Object.hasOwn(paths, host) ? paths[host] : undefined;
+  if (path) {
+    const [pattern, variantParam] = path;
+    const id = parsed.pathname.match(pattern)?.[1];
+    const variants = variantParam ? parsed.searchParams.getAll(variantParam) : [];
+    if (!id || variants.length > 1 || (variants.length && !/^[0-9]{1,20}$/.test(variants[0]))) throw new Error(message);
+    if (host === "target.com" && variants.length && !/^[0-9]{4,12}$/.test(variants[0])) throw new Error(message);
+    const key = host === "target.com" ? variants[0] ?? id : [id.toLowerCase(), ...variants].join(":");
+    return { input: { kind: snapshot ? "url" : "live-url", url }, key: `${host}:${key}` };
   }
   throw new Error(message);
 }

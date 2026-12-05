@@ -73,6 +73,17 @@ def local_pilot_enabled(origin, peer):
             and peer in {"127.0.0.1", "::1"})
 
 
+# Actor IDs identify the reviewed input and output contracts.
+NATIVE_APIFY_ACTORS = {
+    "meesho.com": "QO7hbu61KRnoghxNr",
+    "nykaa.com": "p74dSzab0oNfe9hrU",
+}
+NATIVE_DATASET_FIELDS = (
+    "type,productId,productName,productUrl,shadeId,reviewId,rating,comment,text,"
+    "reviewDate,reviewedAt,helpfulCount,likeCount,isVerifiedBuyer"
+)
+
+
 @dataclass(frozen=True)
 class ApifySettings:
     token: str = field(repr=False)
@@ -88,6 +99,8 @@ class ApifySettings:
     pilot_source_basis: str = field(default="", repr=False)
     completed_run_id: str | None = field(default=None, repr=False)
     completed_asin: str | None = None
+    meesho_task: str | None = None
+    nykaa_task: str | None = None
 
     @property
     def actor_charge_limit(self):
@@ -98,6 +111,7 @@ class ApifySettings:
         try:
             tasks = [os.environ.get(key, "").strip() or None for key in (
                 "APIFY_AMAZON_TASK_ID", "APIFY_FLIPKART_TASK_ID", "APIFY_MYNTRA_TASK_ID",
+                "APIFY_MEESHO_TASK_ID", "APIFY_NYKAA_TASK_ID",
             )]
             if any(task and not APIFY_ID.fullmatch(task) for task in tasks):
                 raise ValueError("Configure licensed Apify tasks by their task ID.")
@@ -126,6 +140,8 @@ class ApifySettings:
                 pilot_source_basis=os.environ.get("APIFY_LOCAL_PILOT_SOURCE_BASIS", "").strip() if local_pilot else "",
                 completed_run_id=completed or None,
                 completed_asin=completed_asin or None,
+                meesho_task=tasks[3],
+                nykaa_task=tasks[4],
             )
         except (ValueError, InvalidOperation) as error:
             raise AcquisitionError(503, "Live retrieval has invalid Apify configuration. Check the backend settings.") from error
@@ -138,13 +154,31 @@ class ProviderPlan:
     build: str | None
     limit: int
     actor_input: dict
+    native_site: str | None = None
 
 
 def choose_provider(settings, product):
-    if product.site not in {"amazon.in", "flipkart.com", "myntra.com"}:
-        raise AcquisitionError(422, "Live retrieval supports Amazon India and Flipkart. Use a product link from either marketplace.")
     if not settings.token:
         raise AcquisitionError(503, "Live retrieval requires APIFY_API_TOKEN in the backend environment.")
+    if product.site in NATIVE_APIFY_ACTORS:
+        meesho = product.site == "meesho.com"
+        task = settings.meesho_task if meesho else settings.nykaa_task
+        if not task:
+            raise AcquisitionError(503, f"{product.marketplace} review retrieval requires a configured Apify task.")
+        limit = settings.review_limit
+        actor_input = {"maxReviewsPerProduct": limit}
+        if meesho:
+            actor_input.update(productUrls=[product.url], maxItems=limit, maxConcurrency=1,
+                               searchQueries=[], proxyConfiguration={"useApifyProxy": False})
+        else:
+            actor_input.update(startUrls=[{"url": product.url}], includeReviews=True, maxItems=1,
+                               searchTerms=[], productIds=[], categories=[])
+        return ProviderPlan(
+            f"Apify {product.marketplace} task {task}", f"actor-tasks/{task}/runs",
+            None, limit, actor_input, native_site=product.site,
+        )
+    if product.site not in {"amazon.in", "flipkart.com", "myntra.com"}:
+        raise AcquisitionError(503, "Apify review retrieval is unavailable for this marketplace.")
     site = {"amazon.in": "amazon-in", "flipkart.com": "flipkart", "myntra.com": "myntra"}[product.site]
     if settings.local_pilot:
         if site == "flipkart":
@@ -287,6 +321,17 @@ class ApifyClient:
         if plan.build:
             options["build"] = plan.build
             options["forcePermissionLevel"] = "LIMITED_PERMISSIONS"
+        if plan.native_site:
+            actor_id = NATIVE_APIFY_ACTORS[plan.native_site]
+            task = self.get_run(self.request("GET", plan.endpoint.removesuffix("/runs")))
+            if task.get("actId") != actor_id:
+                raise AcquisitionError(503, "The configured task uses a different review Actor.")
+            actor = self.get_run(self.request("GET", f"acts/{actor_id}"))
+            pricing = actor.get("pricingInfos")
+            current = pricing[-1] if isinstance(pricing, list) and pricing and isinstance(pricing[-1], dict) else {}
+            if current.get("pricingModel") != "PAY_PER_EVENT":
+                raise AcquisitionError(503, "The Apify Actor no longer supports a per-run charge limit.")
+            options["forcePermissionLevel"] = "LIMITED_PERMISSIONS"
         update("starting")
         if on_paid_start is not None:
             on_paid_start()
@@ -329,7 +374,42 @@ class ApifyClient:
         if settings.local_pilot and (cost is None or cost > settings.actor_charge_limit / MICRO_USD):
             raise AcquisitionError(502, "Apify did not confirm a run cost within the pilot's Actor cap. "
                                    "No output was fetched.", uncertain=True)
+        if plan.native_site:
+            return self.native_review_output(run, run_id, plan, settings, cost)
         return self.review_output(run, run_id, plan, settings, cost)
+
+    def native_review_output(self, run, run_id, plan, settings, cost):
+        if cost is None or cost > settings.actor_charge_limit / MICRO_USD:
+            raise AcquisitionError(502, "Apify did not confirm a run cost within the configured cap.", uncertain=True)
+        try:
+            dataset = provider_id(run.get("defaultDatasetId"))
+            metadata = self.get_run(self.request("GET", f"datasets/{dataset}"))
+            if (metadata.get("id") != dataset or metadata.get("actRunId") != run_id
+                    or metadata.get("actId") != NATIVE_APIFY_ACTORS[plan.native_site]):
+                raise AcquisitionError(502, "Apify's review dataset did not match the requested Actor run.")
+            max_rows = plan.limit + (plan.native_site == "nykaa.com")
+            count = nonnegative_int(metadata.get("cleanItemCount"))
+            if count is None or count > max_rows:
+                raise AcquisitionError(502, "The provider returned more rows than the configured review sample.")
+            rows = self.request("GET", f"datasets/{dataset}/items", params={
+                "clean": "true", "limit": max_rows, "fields": NATIVE_DATASET_FIELDS,
+            })
+            if not isinstance(rows, list) or len(rows) != count:
+                raise AcquisitionError(502, "The provider dataset was incomplete.")
+        except AcquisitionError as error:
+            raise AcquisitionError(error.status, error.detail, uncertain=True) from error
+        finished = optional_text(run.get("finishedAt"), 60)
+        try:
+            collected = datetime.fromisoformat(finished.replace("Z", "+00:00")) if finished else None
+        except ValueError:
+            collected = None
+        if not collected or collected.tzinfo is None:
+            raise AcquisitionError(502, "Apify omitted the collection time.", uncertain=True)
+        return rows, {
+            "runId": run_id, "providerCostUsd": cost, "actorBuild": optional_text(run.get("buildNumber"), 40),
+            "providerStatus": "SUCCEEDED", "retrievedAt": collected.astimezone(timezone.utc).isoformat(),
+            "sampleScope": "A bounded sample of individual reviews returned by the provider.",
+        }
 
     def review_output(self, run, run_id, plan, settings, cost, *, completed=False):
         try:
@@ -473,7 +553,7 @@ def matches_product(row, product):
     observed = provider_product.upper()
     if product.site == "amazon.in":
         return observed == product.product_id
-    if observed == product.product_id:
+    if observed == product.product_id.upper():
         return True
     # An item-level row only proves the request's selected variant if the URL also contains that PID.
     url = row.get("productUrl")
@@ -501,12 +581,45 @@ def listing_image(value):
     return None
 
 
+def native_review_rows(rows, product):
+    """Convert public Actor records without retaining reviewer names or profile fields."""
+    meesho = product.site == "meesho.com"
+    for row in rows:
+        if not isinstance(row, dict) or (not meesho and row.get("type") != "review"):
+            continue
+        product_id = row.get("productId")
+        if not isinstance(product_id, str) or product_id.lower() != product.item_id.lower():
+            continue
+        url = row.get("productUrl")
+        try:
+            source = normalize_marketplace_url(url) if isinstance(url, str) else None
+        except ValueError:
+            continue
+        if not source or source.site != product.site or source.item_id != product.item_id:
+            continue
+        if product.product_id != product.item_id and str(row.get("shadeId")) != product.product_id.split(":", 1)[1]:
+            continue
+        identity = row.get("reviewId")
+        yield {
+            "productId": product.product_id, "productTitle": row.get("productName"),
+            "reviewId": str(identity) if type(identity) in (int, str) else None,
+            "reviewText": row.get("comment" if meesho else "text"),
+            "rating": row.get("rating"), "reviewDate": row.get("reviewDate" if meesho else "reviewedAt"),
+            "helpfulVotes": row.get("helpfulCount" if meesho else "likeCount"),
+            "verifiedPurchase": row.get("isVerifiedBuyer") if not meesho else None,
+        }
+
+
 def normalize_reviews(rows, product, limit, *, redact_reviewers=False):
     records, ids, duplicates = [], set(), set()
     size = 0
     title = None
     metadata = {}
-    for row in rows[:limit]:
+    native = product.site in NATIVE_APIFY_ACTORS
+    candidates = native_review_rows(rows, product) if native else rows[:limit]
+    for row in candidates:
+        if len(records) >= limit:
+            break
         if not isinstance(row, dict) or not matches_product(row, product):
             continue
         if row.get("recordType", "review") != "review" or row.get("ratingOutOf", 5) != 5:
@@ -551,7 +664,7 @@ def normalize_reviews(rows, product, limit, *, redact_reviewers=False):
                 helpful_votes=nonnegative_int(row.get("helpfulVotes")), product_id=product.product_id,
                 verified_purchase=badge if type(badge) is bool else None,
             ))
-        except ValidationError:
+        except (ValidationError, UnicodeError):
             continue
         size += len(text)
         ids.add(key)
@@ -570,6 +683,9 @@ def normalize_reviews(rows, product, limit, *, redact_reviewers=False):
             if value is not None:
                 metadata.setdefault(name, value)
     if not records:
+        if native and not any(isinstance(row, dict) and (
+                product.site == "meesho.com" or row.get("type") == "review") for row in rows):
+            raise AcquisitionError(404, "The provider returned no accessible reviews for this product.")
         detail = ("The provider returned rows, but none had usable review text and ratings for this product."
                   if rows else "The provider returned no accessible reviews for this product.")
         raise AcquisitionError(502 if rows else 404, detail)

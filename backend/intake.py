@@ -31,6 +31,16 @@ AMAZON_HOSTS = {
 FLIPKART_HOSTS = {"flipkart.com", "www.flipkart.com"}
 FLIPKART_ID = re.compile(r"[A-Za-z0-9]{8,32}")
 
+# Only retailer product paths are eligible for provider requests.
+NEW_PRODUCT_PATHS = {
+    "walmart.com": ("Walmart", r"/ip/(?:[A-Za-z0-9._%~-]+/)?([0-9]{1,20})/?", None),
+    "target.com": ("Target", r"/p/(?:[A-Za-z0-9._%~-]+/)?-/A-([0-9]{4,12})/?", "preselect"),
+    "wayfair.com": ("Wayfair", r"/(?:[A-Za-z0-9_-]+/)+pdp/[A-Za-z0-9._%~-]+-([a-zA-Z]{1,6}[0-9]{4,15})\.html/?", "piid"),
+    "meesho.com": ("Meesho", r"/[A-Za-z0-9._%~-]+/p/([A-Za-z0-9]{4,16})/?", None),
+    "nykaa.com": ("Nykaa", r"/(?:[A-Za-z0-9._%~-]+/)?p/([0-9]{4,16})/?", "skuId"),
+}
+
+
 
 def read_csv(content):
     if len(content) > MAX_FILE_BYTES:
@@ -126,6 +136,24 @@ def normalize_marketplace_url(raw_url):
             return MarketplaceProduct("AliExpress", ident, f"https://www.aliexpress.com/item/{ident}.html",
                                       "aliexpress.com", ident)
         raise ValueError("Use an AliExpress product URL containing /item/<product-id>.html.")
+    site = host.removeprefix("www.") if host else ""
+    if site in NEW_PRODUCT_PATHS:
+        marketplace, pattern, variant_key = NEW_PRODUCT_PATHS[site]
+        match = re.fullmatch(pattern, url.path, re.ASCII)
+        variants = parse_qs(url.query, keep_blank_values=True).get(variant_key, []) if variant_key else []
+        if not match or len(variants) > 1 or (variants and not re.fullmatch(r"[0-9]{1,20}", variants[0])):
+            raise ValueError(f"Open the product page on {marketplace} and paste its full link.")
+        item = match[1].upper() if site == "wayfair.com" else match[1].lower()
+        if site == "target.com" and variants:
+            if not re.fullmatch(r"[0-9]{4,12}", variants[0]):
+                raise ValueError("Use a Target product link with a valid selected item number.")
+            item = variants[0]
+        suffix = "?" + urlencode({variant_key: variants[0]}) if variants else ""
+        product_id = f"{item}:{variants[0]}" if variants and site != "target.com" else item
+        return MarketplaceProduct(
+            marketplace, product_id,
+            f"https://www.{site}{url.path.rstrip('/')}{suffix}", site, item,
+        )
     raise ValueError("Enter a full HTTPS link to a supported product.")
 
 

@@ -124,6 +124,39 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(detail[reviews[0].review_id]["variant"], "Color:Blue")
         self.assertEqual(source["retrievedAtSource"], "run-completed")
 
+    def test_new_retailers_preserve_identity_and_individual_ratings(self):
+        with patch.dict(os.environ, SETTINGS):
+            settings = EnrichedSettings.from_env()
+        for url, field, count in (
+            ("https://www.walmart.com/ip/a-product/12345678?utm_source=share", "item_id", 10),
+            ("https://www.target.com/p/a-product/-/A-12345678?tracking=1", "tcin", 50),
+        ):
+            with self.subTest(field=field):
+                product = normalize_marketplace_url(url)
+                self.assertNotIn("?", product.url)
+                plan = choose_enriched(settings, product)
+                self.assertEqual(plan.provider_input, {field: "12345678", "page": 1})
+                self.assertEqual((plan.limit, plan.run_units), (count, 1))
+                row = {field: "12345678", "page": 1, "review_id": "fixture", "text": BODY, "rating": 4,
+                       "verified_purchase": True, "submitted": "2025-01-10"}
+                reviews, _, _, _ = normalize_records(
+                    [row, row, {**row, field: "99999999"}, {**row, "page": 2}], product, count, STAMP,
+                )
+                self.assertEqual([(r.product_id, r.rating, r.review_date.isoformat()) for r in reviews],
+                                 [("12345678", 4, "2025-01-10")])
+        selected = normalize_marketplace_url("https://www.target.com/p/a-product/-/A-12345678?preselect=23456789")
+        self.assertEqual(choose_enriched(settings, selected).provider_input, {"tcin": "23456789", "page": 1})
+        url = "https://www.wayfair.com/furniture/pdp/a-product-w123456789.html?piid=23456789"
+        product = normalize_marketplace_url(url + "&tracking=1")
+        plan = choose_enriched(settings, product)
+        self.assertEqual(plan.provider_input, {"url": url})
+        row = {"sku": "W123456789", "url": url, "title": "Fixture",
+               "reviews": [{"review_id": "fixture", "text": BODY, "rating": 4, "date": "01/10/2025"}]}
+        reviews, _, _, _ = normalize_records([row], product, plan.limit, STAMP)
+        self.assertEqual((reviews[0].product_id, reviews[0].review_date.isoformat()), ("W123456789:23456789", "2025-01-10"))
+        with self.assertRaisesRegex(AcquisitionError, "matching"):
+            normalize_records([{**row, "url": url.replace("23456789", "34567890")}], product, 5, STAMP)
+
     def collect(self, transport, url=AMAZON):
         with patch.dict(os.environ, SETTINGS):
             settings = EnrichedSettings.from_env()
@@ -249,7 +282,7 @@ class LiveEndpointTests(unittest.TestCase):
             for headers in (self.owner, self.other):
                 advertised = self.client.get(sources, headers=headers).json()["marketplaces"]
                 self.assertEqual({source["site"] for source in advertised if source["live"]},
-                                 {"amazon.in", "flipkart.com", "aliexpress.com"})
+                                 {"amazon.in", "flipkart.com", "aliexpress.com", "walmart.com", "target.com", "wayfair.com"})
             with patch.dict(os.environ, {"REVIEWTRUST_LIVE_RETRIEVAL_ENABLED": "false"}):
                 self.assertTrue(all(not source["live"] for source in self.client.get(sources, headers=self.owner).json()["marketplaces"]))
                 for url in (AMAZON, FLIPKART):
