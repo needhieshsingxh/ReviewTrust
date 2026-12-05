@@ -203,7 +203,7 @@ export type AnalysisProgress = RetrievalProgress | ProcessingProgress;
 
 export function retrievalMessage(progress: AnalysisProgress) {
   switch (progress.stage) {
-    case "queued": return `Request queued for ${progress.marketplace}. Up to ${progress.reviewLimit} reviews.`;
+    case "queued": return `Request queued for ${progress.marketplace}.`;
     case "starting": return `Preparing the retrieval request with ${progress.provider ?? "the review provider"}.`;
     case "running": return `${progress.provider ?? "The review provider"} is retrieving the review sample.`;
     case "retrieving": return "Reading the provider’s review sample.";
@@ -222,7 +222,11 @@ export function retrievalMessage(progress: AnalysisProgress) {
       if (progress.reconciliationRequired) {
         return "The previous retrieval may still be running. Check History later before submitting this product again.";
       }
-      return progress.detail ?? "The review provider could not return a usable sample. Attach an authorized CSV to continue.";
+      if (progress.errorStatus === 404) return "No readable reviews were available for this product.";
+      if (progress.errorStatus === 422) return "The review provider could not access this product’s reviews. Try a different product link.";
+      if (progress.errorStatus === 429) return "Live retrieval has reached a usage limit. Try again later.";
+      if (progress.errorStatus === 504) return "The review provider took too long. Check History before trying again.";
+      return "The review provider could not return a usable sample. Try a different product link, or use Manual Reviews or CSV Upload.";
     }
   }
 }
@@ -234,8 +238,9 @@ async function submitLiveUrl(url: string, onProgress?: (progress: RetrievalProgr
   try {
     start = await request("analyze/url/live", { method: "POST", body: form, signal });
   } catch (error) {
-    if (error instanceof RequestError && error.status === 503) {
-      throw new Error("Live retrieval is unavailable for this product right now. You can analyze a permitted review export with Authorized CSV.");
+    if (error instanceof RequestError) {
+      if (error.status === 429) throw new Error("Live retrieval has reached a usage limit. Try again later.");
+      if (error.status === 503) throw new Error("Live retrieval is unavailable for this marketplace right now. Try Manual Reviews or CSV Upload.");
     }
     throw error;
   }
@@ -247,7 +252,7 @@ async function submitLiveUrl(url: string, onProgress?: (progress: RetrievalProgr
     if (job.stage === "complete" && job.analysisId) return getAnalysis(job.analysisId, signal);
     if (job.stage === "failed" || job.stage === "cancelled") throw new Error(retrievalMessage(job));
     if (Date.now() > deadline) {
-      throw new Error("The browser stopped waiting for this retrieval. Check analysis history and the provider’s runs before retrying.");
+      throw new Error("Retrieval is taking longer than expected. Check History before trying again.");
     }
     await new Promise<void>((resolve, reject) => {
       if (signal?.aborted) {

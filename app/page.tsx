@@ -7,7 +7,7 @@ export default function HomePage() {
       <section className="grid items-center gap-8 rounded-2xl border border-border bg-card p-5 sm:p-9 lg:grid-cols-2 lg:p-12">
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-            <ShieldCheck className="h-5 w-5" aria-hidden="true" /> ReviewTrust research project
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" /> AI-Powered Product Review Analysis
           </div>
           <h1 className="max-w-2xl text-3xl font-bold leading-tight tracking-tight sm:text-5xl">Screen product reviews before you buy</h1>
           <p className="max-w-xl text-base leading-relaxed text-muted-foreground">
@@ -19,9 +19,9 @@ export default function HomePage() {
             <Link2 className="h-5 w-5 text-primary" aria-hidden="true" /> Product URL
           </label>
           <input id="home-product-url" name="url" type="url" required maxLength={2048}
-            placeholder="https://www.amazon.com/dp/…"
+            placeholder="https://www.amazon.in/dp/…"
             className="min-h-11 w-full rounded-md border border-border bg-card px-3 py-2 text-sm" />
-          <p className="text-sm text-muted-foreground">Amazon and Flipkart require an authorized source. The local demo includes historical Amazon.com data.</p>
+          <p className="text-sm text-muted-foreground">Paste a marketplace product link to analyze a sample of its reviews.</p>
           <button type="submit" className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover sm:w-auto">
             Continue to Analysis <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -31,7 +31,7 @@ export default function HomePage() {
         {[
           { href: "/analyze?demo=1", title: "Open synthetic demo", description: "Explore a report without sharing review data.", icon: FileText },
           { href: "/compare", title: "Compare products", description: "Review metrics and source coverage side by side.", icon: GitCompareArrows },
-          { href: "/evaluation", title: "Inspect model evaluation", description: "See validation, observed metrics, and research limitations.", icon: ShieldCheck },
+          { href: "/evaluation", title: "Model Performance", description: "Compare measured accuracy, precision, recall, and F1 scores.", icon: ShieldCheck },
         ].map(({ href, title, description, icon: Icon }) => (
           <Link key={href} href={href} className="flex items-start gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/50 sm:p-5">
             <Icon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-primary" />

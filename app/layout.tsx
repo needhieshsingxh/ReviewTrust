@@ -7,9 +7,9 @@ import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 
 export const metadata: Metadata = {
-  title: "ReviewTrust · Product Review Screening",
+  title: "ReviewTrust · AI-Powered Product Review Analysis",
   description:
-    "Research application for explainable analysis of suspicious patterns in e-commerce reviews.",
+    "Analyze product reviews, understand suspicious patterns, and compare products with ReviewTrust.",
 };
 
 export default function RootLayout({

@@ -5,6 +5,63 @@ import { errorMessage, getEvaluation, type Evaluation, type EvaluationStudy, typ
 
 const percent = (value: number) => `${(100 * value).toFixed(2)}%`;
 
+const headlineMetrics = [
+  { key: "accuracy", label: "Accuracy" },
+  { key: "precision", label: "Precision" },
+  { key: "recall", label: "Recall" },
+  { key: "f1", label: "F1 score" },
+] as const;
+
+function PerformanceOverview({ evaluation, split }: { evaluation: Evaluation; split: "validation" | "test" }) {
+  const selected = evaluation.models.find((model) => model.name === evaluation.selectedModel);
+  return (
+    <section className="space-y-4" aria-labelledby="performance-overview">
+      <div>
+        <h2 id="performance-overview" className="text-lg font-semibold">{split === "test" ? "Held-out test" : "Validation"} performance</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {evaluation.dataset} · {evaluation.splits[split].reviews.toLocaleString()} reviews · Positive label: {evaluation.positiveLabel}
+        </p>
+      </div>
+      {selected && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold">Selected model · {selected.name}</h3>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {headlineMetrics.map(({ key, label }) => (
+              <div key={key} className="rounded-lg border border-border bg-card p-4">
+                <dt className="text-sm text-muted-foreground">{label}</dt>
+                <dd className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">{percent(selected[split][key])}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {headlineMetrics.map(({ key, label }) => (
+          <section key={key} className="min-w-0 rounded-lg border border-border bg-card p-4" aria-labelledby={`model-chart-${key}`}>
+            <h3 id={`model-chart-${key}`} className="text-sm font-semibold">{label} by model</h3>
+            <ul className="mt-3 space-y-3">
+              {evaluation.models.map((model) => (
+                <li key={model.name} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-3 text-xs">
+                    <span>{model.name}</span>
+                    <span className="shrink-0 tabular-nums">{percent(model[split][key])}</span>
+                  </div>
+                  <div aria-hidden="true" className="h-2 rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-primary" style={{ width: percent(model[split][key]) }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div aria-hidden="true" className="mt-2 flex justify-between text-xs text-muted-foreground">
+              <span>0%</span><span>100%</span>
+            </div>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 interface MetricRow {
   name: string;
   metrics: Metrics;
@@ -91,7 +148,7 @@ function ScreeningResults({ study, policy }: { study: ScreeningStudy; policy: Ev
   );
 }
 
-export default function ModelEvaluation() {
+export default function ModelPerformance() {
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
   const [availableStudies, setAvailableStudies] = useState<Evaluation["availableStudies"]>();
   const [study, setStudy] = useState<EvaluationStudy>("active");
@@ -121,7 +178,7 @@ export default function ModelEvaluation() {
     <div className="mx-auto max-w-6xl px-4 py-10 space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Model evaluation</h1>
+          <h1 className="text-2xl font-bold">Model Performance</h1>
           <p className="mt-1 text-sm text-muted-foreground">Validation, held-out performance and cross-domain comparison.</p>
         </div>
         {availableStudies?.length === 2 && (
@@ -134,11 +191,19 @@ export default function ModelEvaluation() {
             </select>
           </label>
         )}
+        <label className="text-sm">Data split
+          <select value={split} onChange={(event) => setSplit(event.target.value === "test" ? "test" : "validation")}
+            className="ml-2 rounded-md border border-border bg-card px-2 py-1">
+            <option value="test">Test</option>
+            <option value="validation">Validation</option>
+          </select>
+        </label>
       </header>
       {error && <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
-      {!evaluation && !error && <p role="status">Loading evaluation…</p>}
+      {!evaluation && !error && <p role="status">Loading model results…</p>}
       {evaluation && (
         <>
+          <PerformanceOverview evaluation={evaluation} split={split} />
           <section className="rounded-lg border border-border bg-card p-5 space-y-3">
             <h2 className="text-lg font-semibold">{evaluation.dataset}</h2>
             <p className="text-sm text-muted-foreground">
@@ -183,16 +248,7 @@ export default function ModelEvaluation() {
           {evaluation.screeningStudy && <ScreeningResults study={evaluation.screeningStudy} policy={evaluation.activeScreening} />}
 
           <section className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">{split === "test" ? "Original classifier test results" : "Original classifier validation results"}</h2>
-              <label className="text-sm">Data split
-                <select value={split} onChange={(event) => setSplit(event.target.value === "test" ? "test" : "validation")}
-                  className="ml-2 rounded-md border border-border bg-card px-2 py-1">
-                  <option value="test">Test</option>
-                  <option value="validation">Validation</option>
-                </select>
-              </label>
-            </div>
+            <h2 className="text-lg font-semibold">{split === "test" ? "Original classifier test results" : "Original classifier validation results"}</h2>
             <MetricsTable rows={evaluation.models.map((model) => ({
               name: model.name, metrics: model[split], selected: model.name === evaluation.selectedModel,
             }))} />

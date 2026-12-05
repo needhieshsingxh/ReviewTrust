@@ -29,7 +29,7 @@ try {
     const heading = (name) => main.getByRole("heading", { name, exact: true }).first();
     const api = "/api/reviewtrust/";
     for (const [path, label, title] of [
-      ["/", "home", "Screen product reviews before you buy"], ["/evaluation", "evaluation", "Model evaluation"],
+      ["/", "home", "Screen product reviews before you buy"], ["/evaluation", "evaluation", "Model Performance"],
       ["/login", "login", "Sign in to ReviewTrust"], ["/register", "register", "Create your account"],
     ]) {
       await inspect(page, path, label, device, heading(title));
@@ -44,10 +44,13 @@ try {
         await page.waitForFunction((value) => document.querySelector('button[aria-label="Toggle Dark/Light Mode"]')?.title !== value, initial);
       }
       if (label === "evaluation") {
+        await heading("Held-out test performance").waitFor();
+        await heading("F1 score by model").waitFor();
         await page.locator("main select").first().selectOption("ott");
         await main.getByRole("heading", { name: /Corpus.*Ott/i }).waitFor();
         await page.locator("main select").nth(1).selectOption("validation");
         await heading("Original classifier validation results").waitFor();
+        await heading("Validation performance").waitFor();
       }
     }
     const register = await page.request.post(origin + api + "auth/register", {
@@ -61,6 +64,20 @@ try {
       ["/profile", "profile", "Your profile"],
     ]) {
       await inspect(page, path, label, device, heading(title));
+      if (label === "analyze") {
+        assert.equal(await main.getByLabel("Review source", { exact: true }).count(), 0);
+        await main.getByRole("list", { name: "Marketplace availability" }).waitFor();
+        await main.getByRole("button", { name: "Manual Reviews" }).click();
+        await main.getByRole("heading", { name: "Manual Review Input" }).waitFor();
+        await main.getByRole("button", { name: "CSV Upload" }).click();
+        await main.getByRole("button", { name: "Analyze CSV Dataset" }).waitFor();
+        await main.getByRole("button", { name: "Product URL" }).click();
+        await main.getByLabel("Product URL", { exact: true }).fill("https://example.com/unsupported");
+        const submitted = page.waitForResponse((result) => result.url().endsWith("/analyze/url/live") && result.request().method() === "POST");
+        await main.getByRole("button", { name: "Analyze Product", exact: true }).click();
+        assert.equal((await submitted).status(), 422);
+        await main.getByRole("alert").waitFor();
+      }
     }
     const response = await page.request.post(origin + api + "analyze/demo", { headers: { Origin: origin } });
     assert.equal(response.status(), 201, await response.text());

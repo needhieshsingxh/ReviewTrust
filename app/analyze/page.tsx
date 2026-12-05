@@ -3,7 +3,6 @@
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAnalysis } from "@/context/AnalysisContext";
-import { ArchiveCatalog } from "@/components/ArchiveCatalog";
 import demoReviewsData from "@/data/demoReviews.json";
 import type { Review } from "@/types/review";
 import { request, retrievalMessage, type AnalysisInput } from "@/lib/api";
@@ -21,12 +20,19 @@ import {
   LoaderCircle,
 } from "lucide-react";
 
-interface UrlSources {
-  historical: boolean;
-  marketplaces: { site: string; label: string; shortHosts: string[]; live: boolean }[];
+interface Marketplace {
+  site: string;
+  label: string;
+  shortHosts: string[];
+  live: boolean;
 }
 
-const REVIEW_CSV_TEMPLATE = "data:text/csv;charset=utf-8,review_text%2Crating%2Cproduct_id%0D%0A";
+const marketplaceLabels = [
+  { site: "amazon.in", label: "Amazon India" },
+  { site: "flipkart.com", label: "Flipkart" },
+  { site: "aliexpress.com", label: "AliExpress" },
+  { site: "myntra.com", label: "Myntra" },
+];
 
 function reviewCsvError(file: File) {
   if (!file.name.toLowerCase().endsWith(".csv")) return "Choose a file with a .csv extension.";
@@ -47,12 +53,7 @@ function AnalyzeContent() {
   const [csvError, setCsvError] = useState<string | null>(null);
   const [isDemoCsv, setIsDemoCsv] = useState(false);
   const [productUrl, setProductUrl] = useState("");
-  const productUrlInput = useRef<HTMLInputElement>(null);
-  const [urlFile, setUrlFile] = useState<File>();
-  const [urlFileError, setUrlFileError] = useState<string | null>(null);
-  const [urlSourceChoice, setUrlSource] = useState<string>();
-  const [archiveAvailable, setArchiveAvailable] = useState(false);
-  const [urlSources, setUrlSources] = useState<UrlSources>();
+  const [marketplaces, setMarketplaces] = useState<Marketplace[]>();
   const [formError, setFormError] = useState<string | null>(null);
   const [externalAvailable, setExternalAvailable] = useState(false);
   const [allowExternalTranslation, setAllowExternalTranslation] = useState(false);
@@ -61,14 +62,11 @@ function AnalyzeContent() {
   const [isLiveRequest, setIsLiveRequest] = useState(false);
 
   useEffect(() => {
-    setArchiveAvailable(["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname));
-  }, []);
-  useEffect(() => {
     const controller = new AbortController();
     void request("analyze/url/sources", { signal: controller.signal }, false)
       .then((response) => response.json())
-      .then((result) => { if (!controller.signal.aborted) setUrlSources(result); })
-      .catch(() => { if (!controller.signal.aborted) setUrlSources({ historical: false, marketplaces: [] }); });
+      .then((result) => { if (!controller.signal.aborted) setMarketplaces(result.marketplaces); })
+      .catch(() => {});
     return () => controller.abort();
   }, []);
   useEffect(() => {
@@ -85,13 +83,8 @@ function AnalyzeContent() {
 
   const hostname = URL.canParse(productUrl.trim())
     ? new URL(productUrl.trim()).hostname.replace(/^www\./, "").replace(/^m\.aliexpress\.com$/, "aliexpress.com") : "";
-  const marketplace = urlSources?.marketplaces.find((item) => item.site === hostname || item.shortHosts.includes(hostname));
-  const marketplaceLabel = marketplace?.label ?? (hostname === "amazon.com" ? "Amazon.com" : undefined);
-  const historicalAvailable = urlSources?.historical
-    && (!hostname || marketplace?.site === "amazon.in" || marketplace?.site === "flipkart.com");
-  const defaultSource = archiveAvailable && (!hostname || hostname === "amazon.com") ? "archive"
-    : marketplace?.live ? "live" : historicalAvailable ? "historical" : "csv";
-  const urlSource = urlSourceChoice ?? defaultSource;
+  const marketplace = marketplaces?.find((item) => item.site === hostname || item.shortHosts.includes(hostname))
+    ?? marketplaceLabels.find((item) => item.site === hostname);
 
   useEffect(() => {
     const url = searchParams.get("url");
@@ -192,7 +185,7 @@ function AnalyzeContent() {
           Analyze Product Reviews
         </h1>
         <p className="text-xs sm:text-sm text-muted-foreground mt-1.5">
-          Select an input method below to screen review text and generate experimental batch indicators.
+          Paste a product link, enter reviews, or upload a CSV to analyze a review sample.
         </p>
       </div>
 
@@ -256,18 +249,13 @@ function AnalyzeContent() {
       {/* Global Error Notice */}
       {working && <p role="status" className="mb-5 flex items-center gap-2 rounded-md border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">
         <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
-        {retrievalProgress ? retrievalMessage(retrievalProgress) : isLiveRequest ? "Checking the live provider configuration." : "Preparing the review input."}
+        {retrievalProgress ? retrievalMessage(retrievalProgress) : isLiveRequest ? "Looking up the product link." : "Preparing the review input."}
       </p>}
       {formError && (
         <div role="alert" className="mb-6 p-4 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex flex-wrap items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{formError}</span>
-          {activeTab === "url" && urlSource === "live" && !working && (
-            <button type="button" className="shrink-0 font-medium underline"
-              onClick={() => { setUrlSource("csv"); setFormError(null); }}>
-              Use authorized CSV
-            </button>
-          )}
+
         </div>
       )}
 
@@ -549,75 +537,36 @@ function AnalyzeContent() {
       {activeTab === "url" && (
         <form className="p-6 bg-card border border-border rounded-lg space-y-4 shadow-sm" onSubmit={(event) => {
           event.preventDefault();
-          if (urlSource === "live") launch({ kind: "live-url", url: productUrl });
-          else if (urlSource === "archive") launch({ kind: "archive-url", url: productUrl });
-          else if (urlSource === "historical") launch({ kind: "historical-url", url: productUrl });
-          else if (urlSource === "csv" && !urlFile) setFormError("Choose an authorized CSV to submit.");
-          else launch({ kind: "url", url: productUrl, file: urlSource === "csv" ? urlFile : undefined });
+          launch({ kind: "live-url", url: productUrl.trim() });
         }}>
           <div>
             <h2 className="text-base font-semibold">Analyze a product URL</h2>
-            <p className="text-sm text-muted-foreground mt-1" id="product-source-description">
-              {urlSource === "archive"
-                ? "Match an Amazon.com product to dated reviews in the historical research archive."
-                : urlSource === "historical"
-                ? "Find dated reviews from the installed licensed dataset for this exact product or variant."
-                : urlSource === "live"
-                ? "Retrieve a current sample from the configured review provider."
-                : urlSource === "csv" ? "Attach a permitted review export for this product."
-                : "Look up a permitted snapshot installed by the operator."}
+            <p className="mt-1 text-sm text-muted-foreground" id="product-source-description">
+              Paste a product link to retrieve and analyze a sample of its reviews.
             </p>
           </div>
           <label className="block text-xs font-medium text-muted-foreground">
             Product URL
-            <input ref={productUrlInput} required type="url" value={productUrl} aria-describedby="product-source-description"
-              onChange={(event) => setProductUrl(event.target.value)}
-              placeholder={urlSource === "archive" ? "https://www.amazon.com/dp/B01LSUQSB0" : "https://www.amazon.in/dp/B08N5WRWNW"} maxLength={2048}
-              className="mt-1 w-full px-3 py-2 rounded-md border border-border bg-background text-foreground" />
+            <input required type="url" value={productUrl} aria-describedby="product-source-description"
+              onChange={(event) => { setProductUrl(event.target.value); setFormError(null); }}
+              placeholder="https://www.amazon.in/dp/B08N5WRWNW" maxLength={2048}
+              className="mt-1 min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 text-base text-foreground" />
           </label>
-          {marketplaceLabel && <p role="status" className="text-sm text-muted-foreground">Detected marketplace · {marketplaceLabel}</p>}
-          <div>
-            <label htmlFor="product-review-source" className="block text-xs font-medium text-muted-foreground">Review source</label>
-            <select id="product-review-source" value={urlSource} disabled={working}
-              onChange={(event) => { setUrlSource(event.target.value); setFormError(null); }}
-              className="mt-1 block min-h-11 max-w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground">
-              {archiveAvailable && <option value="archive">Historical Amazon.com research archive</option>}
-              {(historicalAvailable || urlSource === "historical") && <option value="historical">Automatic historical lookup</option>}
-              <option value="live">Automatic live retrieval</option>
-              <option value="csv">Authorized CSV</option>
-              <option value="snapshot">Configured snapshot</option>
-            </select>
-          </div>
-          {urlSource === "csv" && (
-            <div className="space-y-2">
-              <label htmlFor="product-review-csv" className="block text-xs font-medium text-muted-foreground">
-                Authorized review CSV
-              </label>
-              <p id="product-csv-guidance" className="text-sm text-muted-foreground">
-                Include <code>review_text</code> and a whole-number <code>rating</code> from 1 to 5.
-                If supplied, <code>product_id</code> must match the URL. Limit 300 reviews and 2 MB.
-              </p>
-              <a className="inline-block text-sm font-medium text-primary underline"
-                href={REVIEW_CSV_TEMPLATE} download="reviewtrust-authorized-reviews.csv">
-                Download blank CSV template
-              </a>
-              <input id="product-review-csv" required={!urlFile} type="file" accept=".csv,text/csv" className="block max-w-full"
-                aria-invalid={!!urlFileError}
-                aria-describedby={urlFileError ? "product-csv-guidance product-csv-error" : "product-csv-guidance"}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  const validationError = file ? reviewCsvError(file) : null;
-                  setFormError(null);
-                  setUrlFileError(validationError);
-                  setUrlFile(validationError ? undefined : file);
-                  if (validationError) event.target.value = "";
-                }} />
-              {urlFile && <p className="break-all text-sm text-muted-foreground">Selected: {urlFile.name}</p>}
-              {urlFileError && <p id="product-csv-error" role="alert" className="text-sm text-rose-700 dark:text-rose-400">
-                {urlFileError}
-              </p>}
-            </div>
-          )}
+          {marketplace && <p role="status" className="text-sm text-muted-foreground">Detected marketplace · {marketplace.label}</p>}
+          <ul aria-label="Marketplace availability" className="grid gap-2 text-sm sm:grid-cols-2">
+            {marketplaceLabels.map(({ site, label }) => {
+              const available = marketplaces?.some((item) => item.site === site && item.live);
+              const status = site === "amazon.in"
+                ? marketplaces && !available ? "Temporarily unavailable" : "Live retrieval verified"
+                : available ? "Live testing pending" : "Live retrieval unavailable";
+              return (
+                <li key={site} className="flex flex-wrap items-baseline gap-x-2 rounded-md bg-muted/50 px-3 py-2">
+                  <span className="font-medium">{label}</span>
+                  <span className="text-xs text-muted-foreground">{status}</span>
+                </li>
+              );
+            })}
+          </ul>
           <div className="flex justify-end">
             <button type="submit" disabled={working} className="min-h-11 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
               Analyze Product
@@ -625,12 +574,6 @@ function AnalyzeContent() {
           </div>
         </form>
       )}
-      {activeTab === "url" && archiveAvailable && <ArchiveCatalog disabled={working} onSelect={(url) => {
-        setProductUrl(url);
-        setUrlSource(undefined);
-        setFormError(null);
-        productUrlInput.current?.focus();
-      }} />}
     </div>
   );
 }
