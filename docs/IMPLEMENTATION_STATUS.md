@@ -548,3 +548,29 @@ The operator confirmed that no additional marketplace permissions have been obta
 The isolated `marketplace-coverage-preview` branch adds Walmart, Target, Wayfair, Meesho and Nykaa while retaining Amazon India, Flipkart and AliExpress. The new adapters share the existing analysis, review provenance, account ownership, budgets and history. Target retains the selected TCIN, Wayfair retains `piid`, and Nykaa filters a selected shade against the returned shade ID. Amazon US is unavailable through EnrichedNow, which excludes its signed-in review pages. Myntra remains unconfigured.
 
 The public EnrichedNow catalogue reported version 1 for each configured endpoint. Walmart, Target, Wayfair and AliExpress are each one unit per charged request. The read-only publication checks normalized one genuine captured Target review and one AliExpress review. The Walmart publication sample is page two and the preview requests page one. The published Wayfair record had no reviews and was correctly rejected as an empty result. These were provider-published captures, not new live runs. The Apify public pricing metadata reported Meesho free-tier pricing of USD 0.0025 per dataset result plus USD 0.00005 Actor start event and Nykaa free-tier pricing of USD 0.00376 per dataset event plus USD 0.005 Actor start event. No provider jobs were launched in this preview. The MongoDB-backed regression suite recorded 62 passes and 19 asset-dependent skips. The build, TypeScript and prototype regressions passed.
+
+## Marketplace release candidate
+
+The Analyze page lists eight marketplace names in two columns. A recognized URL can show an availability message when its route is disabled, and submission failures keep their existing feedback. The list makes no claim about live verification. The adapters, configured Meesho and Nykaa tasks, five-review preview cap, budget controls and fitted models carry forward unchanged. Preview provider credentials stay out of the public backend and any controlled provider work must draw from the existing account budget.
+
+| Marketplace | Evidence and remaining limits |
+| --- | --- |
+| Amazon India | Earlier genuine end-to-end run scored five reviews from a partial response. The provider can return fewer reviews than requested. |
+| Flipkart | Earlier EnrichedNow run supplied three usable reviews. Two were scored during replay with translation disabled. |
+| AliExpress | Adapter and published response checked. Genuine retrieval in ReviewTrust remains open. |
+| Walmart | Adapter and published response checked. No eligible source confirmed for a live run. |
+| Target | Adapter and published response checked. No eligible source confirmed for a live run. |
+| Wayfair | Adapter retained. Provider-published product example returned no reviews. Genuine nonempty retrieval remains open. |
+| Meesho | Completed Apify run returned 25 review records. The adapter accepted five using the preview cap. |
+| Nykaa | Completed Apify run supplied usable base-product reviews. A shade URL requires a matching review `shadeId`. A returned row without it was excluded. Positive matching-shade retrieval remains open. |
+
+No fresh provider jobs were started in the controlled acceptance pass. The isolated Azure preview ran out of memory while loading IndicTrans2 with a 768 MiB container limit. Raising that container to 1,536 MiB on the existing VM resolved the Hindi test. The retest directly scored one English review and translated and scored one Hindi review locally. Dashboard data, history, comparison and individual and comparison CSV/PDF exports passed on authored inputs. Both temporary preview accounts were removed. Production and preview HTTPS health returned ready models and MongoDB after the change.
+
+The names-only candidate passed the production build, TypeScript, all nine prototype engine cases, the consistency checks and all ten controlled cases. Chromium checked the exact eight labels, two columns, contextual availability and no horizontal overflow at 375 and 1,280 px in both themes. The browser checks used controlled capability responses and incurred no provider usage. The isolated MongoDB-backed suite recorded 62 passes and 19 asset-dependent skips. The deployed model artifacts were not needed for the names-only change and remain on Azure.
+
+### Promotion and rollback
+
+1. Obtain approval for the production deploy and its marketplace scope. Confirm eligible review sources before adding any fresh provider run. Preserve authorized Amazon India and Flipkart routing and the existing account limits. Verify any proposed live addition with one product and product-identity checks before calling it verified.
+2. Retain the current Azure image `reviewtrust-backend:8937fbd` and root-only service configuration. Deploy the candidate with the existing production database, read-only model files, provider budgets and production origin. Check model and MongoDB readiness and retain enough memory for a cold Hindi translation.
+3. Build the approved commit for Vercel Production with the production API origin and preserve `https://reviewtrust-theta.vercel.app`. Verify the domain, authenticated dashboard, history, comparison, CSV/PDF exports, a Hindi review, and eligible Amazon India and Flipkart retrieval. For a rollback, restore Vercel deployment `dpl_7XNX5deBMyBSttC9yaGfY6VQ22q4` and the previous Azure service and image. Keep MongoDB records and budget counters.
+4. After production verification, retire the preview route and stop the isolated preview API and database. Verify production health again before removing preview-only containers, network or credentials. Check the preview database separately before deleting its volume. Keep the shared model mounts and production database in place.

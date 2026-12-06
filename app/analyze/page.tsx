@@ -87,8 +87,8 @@ function AnalyzeContent() {
 
   const hostname = URL.canParse(productUrl.trim())
     ? new URL(productUrl.trim()).hostname.replace(/^www\./, "").replace(/^m\.aliexpress\.com$/, "aliexpress.com") : "";
-  const marketplace = marketplaces?.find((item) => item.site === hostname || item.shortHosts.includes(hostname))
-    ?? marketplaceLabels.find((item) => item.site === hostname);
+  const detectedMarketplace = marketplaces?.find((item) => item.site === hostname || item.shortHosts.includes(hostname));
+  const marketplace = detectedMarketplace ?? marketplaceLabels.find((item) => item.site === hostname);
 
   useEffect(() => {
     const url = searchParams.get("url");
@@ -557,17 +557,13 @@ function AnalyzeContent() {
               className="mt-1 min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 text-base text-foreground" />
           </label>
           {marketplace && <p role="status" className="text-sm text-muted-foreground">Detected marketplace · {marketplace.label}</p>}
-          <ul aria-label="Marketplace availability" className="flex flex-wrap gap-2 text-xs">
-            {marketplaceLabels.map(({ site, label }) => {
-              const available = marketplaces?.some((item) => item.site === site && item.live);
-              const status = marketplaces === undefined ? "Checking" : available ? "Available" : "Unavailable";
-              return (
-                <li key={site} className="flex items-baseline gap-1.5 rounded-md border border-border bg-muted/40 px-2.5 py-1.5">
-                  <span className="font-medium">{label}</span>
-                  <span className={available ? "text-emerald-700 dark:text-emerald-300" : "text-muted-foreground"}>{status}</span>
-                </li>
-              );
-            })}
+          {detectedMarketplace?.live === false && !formError && !working && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Review retrieval is currently unavailable for this product link. You can use Manual Reviews or CSV Upload.
+            </p>
+          )}
+          <ul aria-label="Marketplace names" className="grid max-w-sm grid-cols-2 gap-x-6 gap-y-2 text-sm font-medium text-foreground">
+            {marketplaceLabels.map(({ site, label }) => <li key={site}>{label}</li>)}
           </ul>
           <div className="flex justify-end">
             <button type="submit" disabled={working} className="min-h-11 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
