@@ -43,7 +43,7 @@ function Form({ register }: { register: boolean }) {
     setPending(true);
     setError(null);
     try {
-      await startGoogleLogin();
+      await startGoogleLogin(next);
     } catch (failure) {
       setError(errorMessage(failure));
       setPending(false);

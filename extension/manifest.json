@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "ReviewTrust",
+  "version": "1.0.0",
+  "description": "Analyze marketplace reviews with your ReviewTrust account.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAy2ut+NyG4LC4UH3ix34uaAjE2vbjoW5yFYNmAhMTkyw3fjh5kKvGzBnygAkNJdX/R3cg+jvUMahUKpTHt9xYkwdTV7x+aoGPPVn5RQ3Kyea2pjmNxr+vu+Oskt1dRCNh54wr7MN5J2C5YSuVjizZX0vi6p22ckOkY26hPurCoOLzPVy9Mptf/LtL0D3HScm+wR5QPNdGtYgqVbbfp3Pz/ARNJ7ExBnDluqyvt8s+iNph33ztlt03H1JrmR5yOjuUuGXRZkVQ3MiuGZ6x6fuCrlRfE/i51Q33jC8wSrqWgfZ9vzMSCCNplpE40lRR4CooIe+A2iPvfpun4AJLlkCuFQIDAQAB",
+  "permissions": [
+    "activeTab",
+    "identity",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://reviewtrust-theta.vercel.app/*",
+    "http://127.0.0.1:3000/*"
+  ],
+  "background": {
+    "service_worker": "service-worker.mjs",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Analyze with ReviewTrust",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

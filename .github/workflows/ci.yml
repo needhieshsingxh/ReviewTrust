@@ -5,6 +5,7 @@ on:
     branches:
       - final-year-v2
       - main
+      - reviewtrust-browser-extension
   pull_request:
 
 permissions:
@@ -58,6 +59,15 @@ jobs:
           npm run test:engine
           npm run test:consistency
           node --import tsx scripts/verifyTestCases.mjs
+
+      - name: Test and validate the browser extension package
+        run: |
+          npm run test:extension
+          npm run package:extension
+          sha256sum public/downloads/reviewtrust-extension-1.0.0.zip > /tmp/extension-first.sha256
+          npm run package:extension
+          sha256sum public/downloads/reviewtrust-extension-1.0.0.zip > /tmp/extension-second.sha256
+          cmp /tmp/extension-first.sha256 /tmp/extension-second.sha256
 
       - name: Run TypeScript type check
         run: npm run typecheck

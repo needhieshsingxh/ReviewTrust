@@ -5,6 +5,7 @@ import ipaddress
 import os
 import re
 import secrets
+import base64
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
@@ -20,6 +21,8 @@ from pymongo.errors import DuplicateKeyError
 
 router = APIRouter(prefix="/api/auth")
 TOKEN = re.compile(r"[a-f0-9]{64}")
+EXTENSION_ID = "jnidcblgjlgpekhpjgeljhfnifikjagd"
+EXTENSION_ID_PATTERN = re.compile(r"^[a-p]{32}$")
 ACCOUNT_PREFIX = "account:"
 PASSWORDS = PasswordHasher(time_cost=3, memory_cost=32768, parallelism=1)
 # A fixed decoy makes unknown-account and wrong-password logins use the same Argon2 cost.
@@ -35,6 +38,7 @@ class Settings:
     google_client_secret: str = field(default="", repr=False)
     trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
     client_ip_header: str = "x-forwarded-for"
+    extension_id: str = EXTENSION_ID
 
     @classmethod
     def from_env(cls):
@@ -47,6 +51,9 @@ class Settings:
         lifetime = int(os.environ.get("REVIEWTRUST_SESSION_HOURS", "168"))
         if not 1 <= lifetime <= 720:
             raise ValueError("REVIEWTRUST_SESSION_HOURS must be between 1 and 720.")
+        extension_id = os.environ.get("REVIEWTRUST_EXTENSION_ID", EXTENSION_ID).strip().lower()
+        if not EXTENSION_ID_PATTERN.fullmatch(extension_id):
+            raise ValueError("REVIEWTRUST_EXTENSION_ID must be a 32-character Chromium extension ID.")
         proxies = []
         for entry in os.environ.get("REVIEWTRUST_TRUSTED_PROXIES", "").split(","):
             if text := entry.strip():
@@ -56,7 +63,7 @@ class Settings:
             raise ValueError("REVIEWTRUST_CLIENT_IP_HEADER must be x-forwarded-for or x-real-ip.")
         return cls(
             origin, lifetime * 3600, os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
-            os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip(), tuple(proxies), header,
+            os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "").strip(), tuple(proxies), header, extension_id,
         )
 
     @property
@@ -73,6 +80,14 @@ class Settings:
     @property
     def google_redirect_uri(self):
         return self.origin + "/api/reviewtrust/auth/google/callback"
+
+    @property
+    def extension_origin(self):
+        return "chrome-extension://" + self.extension_id
+
+    @property
+    def extension_redirect_uri(self):
+        return f"https://{self.extension_id}.chromiumapp.org/"
 
 
 def now():
@@ -95,13 +110,21 @@ def db_for(request):
 def initialize_indexes(db):
     db.users.create_index("emailKey", unique=True)
     db.users.create_index("googleSub", unique=True, sparse=True)
-    for collection in (db.sessions, db.auth_limits, db.oauth_flows):
+    for collection in (
+        db.sessions, db.auth_limits, db.oauth_flows, db.extension_codes, db.extension_sessions,
+        db.extension_requests,
+    ):
         collection.create_index("expiresAt", expireAfterSeconds=0)
 
 
 def require_origin(request: Request):
     if request.headers.get("origin") != request.app.state.auth.origin:
         raise HTTPException(403, "Open ReviewTrust at its configured address before submitting this request.")
+
+
+def require_extension_origin(request: Request):
+    if request.headers.get("origin") != request.app.state.auth.extension_origin:
+        raise HTTPException(403, "This request must come from the installed ReviewTrust extension.")
 
 
 def _parse_ip(raw):
@@ -197,6 +220,34 @@ def account(request):
     return db.users.find_one({"_id": session["userId"]}) if session else None
 
 
+def extension_account(request: Request, required_scope: str | None = None):
+    require_extension_origin(request)
+    authorization = request.headers.get("authorization", "")
+    scheme, _, raw_token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not TOKEN.fullmatch(raw_token):
+        raise HTTPException(401, "Sign in to ReviewTrust in the extension.")
+    db = db_for(request)
+    session = db.extension_sessions.find_one(
+        {"_id": digest(raw_token), "expiresAt": {"$gt": now()}},
+        {"userId": 1, "scopes": 1},
+    )
+    if session is None:
+        raise HTTPException(401, "The extension session expired. Sign in again.")
+    if required_scope and required_scope not in session.get("scopes", []):
+        raise HTTPException(403, "The extension session does not allow this action.")
+    user = db.users.find_one({"_id": session["userId"]})
+    if user is None:
+        raise HTTPException(401, "The ReviewTrust account is no longer available.")
+    return user
+
+
+def extension_origin_from_env():
+    extension_id = os.environ.get("REVIEWTRUST_EXTENSION_ID", EXTENSION_ID).strip().lower()
+    if not EXTENSION_ID_PATTERN.fullmatch(extension_id):
+        raise ValueError("REVIEWTRUST_EXTENSION_ID must be a 32-character Chromium extension ID.")
+    return "chrome-extension://" + extension_id
+
+
 def require_account(request: Request):
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_origin(request)
@@ -256,6 +307,17 @@ class LegacyInput(BaseModel):
     token: str = Field(pattern=r"^[a-f0-9]{64}$", min_length=64, max_length=64)
 
 
+class ExtensionCodeInput(BaseModel):
+    code_challenge: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$", min_length=43, max_length=43)
+    redirect_uri: str = Field(min_length=1, max_length=256)
+
+
+class ExtensionTokenInput(BaseModel):
+    code: str = Field(pattern=r"^[a-f0-9]{64}$", min_length=64, max_length=64)
+    code_verifier: str = Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$", min_length=43, max_length=128)
+    redirect_uri: str = Field(min_length=1, max_length=256)
+
+
 @router.get("/session")
 def session(request: Request):
     user = account(request)
@@ -307,6 +369,57 @@ def logout(request: Request):
     response = Response(status_code=204)
     clear_cookie(request, response)
     return response
+
+
+@router.post("/extension/code", status_code=201, dependencies=[Depends(require_origin)])
+def create_extension_code(request: Request, body: ExtensionCodeInput, owner: Owner):
+    settings = request.app.state.auth
+    if body.redirect_uri != settings.extension_redirect_uri:
+        raise HTTPException(400, "The extension authorization redirect is invalid.")
+    rate_limit(request, "extension-code", email=owner, limit=30, account_limit=10, per_account_only=True)
+    code = secrets.token_hex(32)
+    db_for(request).extension_codes.insert_one({
+        "_id": digest(code), "userId": owner.removeprefix(ACCOUNT_PREFIX),
+        "codeChallenge": body.code_challenge, "redirectUri": body.redirect_uri,
+        "expiresAt": now() + timedelta(minutes=2),
+    })
+    return {"code": code, "expiresIn": 120}
+
+
+@router.post("/extension/token")
+def exchange_extension_code(request: Request, body: ExtensionTokenInput):
+    require_extension_origin(request)
+    if body.redirect_uri != request.app.state.auth.extension_redirect_uri:
+        raise HTTPException(400, "The extension authorization redirect is invalid.")
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(body.code_verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    db = db_for(request)
+    authorization = db.extension_codes.find_one_and_delete({
+        "_id": digest(body.code), "codeChallenge": challenge,
+        "redirectUri": body.redirect_uri, "expiresAt": {"$gt": now()},
+    })
+    if authorization is None:
+        raise HTTPException(401, "The extension authorization code is invalid, expired or already used.")
+    token = secrets.token_hex(32)
+    lifetime = 8 * 60 * 60
+    db.extension_sessions.insert_one({
+        "_id": digest(token), "userId": authorization["userId"],
+        "scopes": ["marketplace:read", "marketplace:analyze"],
+        "expiresAt": now() + timedelta(seconds=lifetime),
+    })
+    return {
+        "access_token": token, "token_type": "Bearer", "expires_in": lifetime,
+        "scope": "marketplace:read marketplace:analyze",
+    }
+
+
+@router.post("/extension/revoke", status_code=204)
+def revoke_extension_session(request: Request):
+    require_extension_origin(request)
+    scheme, _, raw_token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not TOKEN.fullmatch(raw_token):
+        raise HTTPException(401, "The extension session is invalid.")
+    db_for(request).extension_sessions.delete_one({"_id": digest(raw_token)})
+    return Response(status_code=204)
 
 
 @router.post("/claim-browser-history")

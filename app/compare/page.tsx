@@ -143,6 +143,7 @@ function ResultCard({ item, label }: { item: ComparisonEntry; label: string }) {
           <DataLine label="Screening rule" value={item.screening ? `${item.screening.method === "ml-only" ? "ML only" : item.screening.method}, cutoff ${item.screening.threshold}/100` : null} />
           <DataLine label="Analysis date" value={dateText(item.analysisDate)} />
           <DataLine label="Source type" value={sourceKind(item)} />
+          <DataLine label="Analysis source" value={item.analysisSource === "browser_extension" ? "Browser Extension" : "Website"} />
           {acquisition?.sampleScope && <DataLine label="Sample scope" value={acquisition.sampleScope} />}
           {acquisition?.partial && <DataLine label="Retrieval coverage" value="Partial retrieval" />}
           <DataLine label="Review data source" value={archive?.sourceName || acquisition?.sourceName || item.provenance || item.inputSource} />
@@ -345,7 +346,7 @@ function CompareContent({ firstId, secondId }: { firstId: string; secondId: stri
                   <option value="">{loading ? "Loading private history…" : "Select an analysis"}</option>
                   {side.savedId && !catalog[side.savedId] && <option value={side.savedId}>{loading ? "Loading selected analysis…" : "Analysis unavailable"}</option>}
                   {entries.map((entry) => <option key={entry.id} value={entry.id} disabled={entry.id === other?.id && entry.id !== side.savedId}>
-                    {entry.productName || "Unnamed product"} · {entry.marketplace || entry.inputSource || "Unknown source"} · {dateText(entry.analysisDate)}
+                    {entry.productName || "Unnamed product"} · {entry.marketplace || entry.inputSource || "Unknown source"} · {entry.analysisSource === "browser_extension" ? "Browser Extension" : "Website"} · {dateText(entry.analysisDate)}
                   </option>)}
                 </select>
               </label>}

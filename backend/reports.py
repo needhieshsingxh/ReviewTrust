@@ -22,6 +22,10 @@ def safe_cell(value):
     return value
 
 
+def analysis_source_label(result):
+    return "Browser Extension" if result.get("analysisSource") == "browser_extension" else "Website"
+
+
 COVERAGE_FIELDS = {
     "similarity": "text similarity", "temporal": "temporal cadence",
     "reviewerRatings": "reviewer rating concentration", "reviewerVelocity": "reviewer posting velocity",
@@ -95,6 +99,7 @@ def csv_report(result):
     if retrieval.get("provider") == "EnrichedNow":
         rows = [
             ("Product name", result["productName"]), ("Marketplace", result["marketplace"]),
+            ("Analysis source", analysis_source_label(result)),
             *enriched_sample_rows(retrieval),
             ("Analysis date (UTC)", result["analysisDate"]), ("Screening model", result["modelName"]),
             ("Screening cutoff", screening["threshold"]), ("Analyzed reviews", result["totalReviews"]),
@@ -110,7 +115,7 @@ def csv_report(result):
     if archive := result.get("reviewArchive"):
         language = language_rows(result.get("languageCoverage"))
         writer.writerow((
-            "input_source", "product_url", "product_name", "archive_source", "archive_source_url",
+            "input_source", "analysis_source", "product_url", "product_name", "archive_source", "archive_source_url",
             "archive_release", "collection_period", "archive_sha256", "archived_reviews", "sample_reviews",
             "first_review_date", "last_review_date", "screening_cutoff", "below_threshold", "flagged_for_review",
             "experimental_trust_score", "mean_rating", "experimental_adjusted_rating",
@@ -118,7 +123,7 @@ def csv_report(result):
         ))
         counts = result["classificationCounts"]
         writer.writerow(map(safe_cell, (
-            result["inputSource"], archive["productUrl"], result["productName"], archive["sourceName"],
+            result["inputSource"], analysis_source_label(result), archive["productUrl"], result["productName"], archive["sourceName"],
             archive["sourceUrl"], archive["release"], archive["collectionPeriod"], archive["datasetChecksum"],
             archive["archivedReviewCount"], result["totalReviews"], archive["reviewDateFrom"],
             archive["reviewDateThrough"], screening["threshold"], counts["likelyGenuine"], counts["suspicious"],
@@ -128,7 +133,7 @@ def csv_report(result):
     columns = [
         "review_id", "review_text", "rating", "review_date", "classification",
         "suspicion_score", "ml_score", "heuristic_score", "sentiment", "heuristic_reasons",
-        "model_evidence", "product_trust_score", "original_rating", "adjusted_rating",
+        "model_evidence", "product_trust_score", "original_rating", "adjusted_rating", "analysis_source",
         "model_name", "dataset_sha256", "review_source",
         "scoring_version", "screening_method", "screening_cutoff", "screening_decision",
         "indicator_status", "unavailable_heuristics",
@@ -156,6 +161,7 @@ def csv_report(result):
                 f"{item['term']} ({item['direction']})" for item in review["modelEvidence"]
             ), result["trustScore"], result["originalRating"], result["adjustedRating"],
             result["modelName"], result["datasetDigest"], result["provenance"] or result["inputSource"],
+            analysis_source_label(result),
             result.get("scoringVersion", "hybrid-v1"), screening["method"] if screening else "legacy 65/35 hybrid",
             screening["threshold"] if screening else 70, decision_label(review["classification"], screening),
             "Experimental", unavailable,
@@ -175,7 +181,8 @@ def csv_report(result):
     for review in result.get("unassessedReviews", []):
         fields = dict(zip(LANGUAGE_COLUMNS, language_fields(result, review), strict=True))
         fields.update(review_id=review["review_id"], review_text=review["review_text"], rating=review["rating"],
-                      review_date=review.get("review_date"), screening_decision="Unassessed")
+                      review_date=review.get("review_date"), screening_decision="Unassessed",
+                      analysis_source=analysis_source_label(result))
         if retrieval.get("acquisitionMode") == "completed-run":
             fields.update(acquisition_mode="completed-run", original_collection_finished_at=retrieval["providerFinishedAt"],
                           review_provider=retrieval["sourceName"], retrieved_at=retrieval["retrievedAt"])
@@ -202,6 +209,7 @@ def pdf_report(result):
     rows = [
         ("Product", result["productName"]),
         ("Marketplace", result["marketplace"]),
+        ("Analysis source", analysis_source_label(result)),
         ("Review source", result["provenance"] or result["inputSource"]),
         ("Analysis timestamp (UTC)", result["analysisDate"]),
         ("Reviews", result["totalReviews"]),

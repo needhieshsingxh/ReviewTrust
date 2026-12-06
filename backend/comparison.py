@@ -6,11 +6,11 @@ from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .reports import ai_summary_rows, language_rows, safe_cell
+from .reports import ai_summary_rows, analysis_source_label, language_rows, safe_cell
 
 
 FIELDS = (
-    "id", "productName", "productId", "marketplace", "inputSource", "isDemoDataset", "provenance",
+    "id", "productName", "productId", "marketplace", "inputSource", "analysisSource", "isDemoDataset", "provenance",
     "analysisDate", "modelName", "modelDataset", "datasetDigest", "scoringVersion", "screening",
     "totalReviews", "trustScore", "originalRating", "adjustedRating", "classificationCounts.suspicious", "languageCoverage",
     "sentimentCounts", "suspiciousPatternCounts", "positiveTopics", "negativeTopics",
@@ -135,6 +135,7 @@ def comparison_report(left, right, format_name, ai_summary=None):
             ("Product", item.get("productName")),
             ("Analysis ID", item.get("id")),
             ("Marketplace", item.get("marketplace")),
+            ("Analysis source", analysis_source_label(item)),
             ("Product ID", item.get("productId")),
             ("Product URL", archive.get("productUrl") or acquisition.get("productUrl")),
             ("Experimental Product Trust Score", metric(item.get("trustScore"), "/100")),

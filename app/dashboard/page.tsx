@@ -131,6 +131,7 @@ function DashboardContent({ requestedId }: { requestedId: string | null }) {
     productName,
     marketplace,
     inputSource,
+    analysisSource,
     isDemoDataset,
     totalReviews,
     analysisDate,
@@ -177,6 +178,9 @@ function DashboardContent({ requestedId }: { requestedId: string | null }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
               {inputSource}
+            </span>
+            <span className="text-xs font-semibold px-2.5 py-0.5 rounded border border-border">
+              {analysisSource === "browser_extension" ? "Browser Extension" : "Website"}
             </span>
             {isDemoDataset && (
               <span className="text-xs font-semibold px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">

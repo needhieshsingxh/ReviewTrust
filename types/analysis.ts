@@ -206,6 +206,7 @@ export interface AnalysisResult {
   productId?: string;
   marketplace?: string;
   inputSource?: string;
+  analysisSource?: "website" | "browser_extension";
   isDemoDataset?: boolean;
   totalReviews: number;
   languageCoverage?: LanguageCoverage;

@@ -7,7 +7,9 @@ import { errorMessage, SESSION_EXPIRED } from "@/lib/api";
 import { endSession, getSession, type Account, type Session } from "@/lib/auth";
 
 const SESSION_CHANGED = "reviewtrust.session-changed";
-const PRIVATE_ROUTES = new Set(["/analyze", "/dashboard", "/compare", "/history", "/processing", "/profile"]);
+const PRIVATE_ROUTES = new Set([
+  "/analyze", "/dashboard", "/compare", "/history", "/processing", "/profile", "/extension/authorize",
+]);
 
 interface AccountContextValue {
   user: Account | null;

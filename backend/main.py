@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
@@ -17,6 +18,7 @@ from zipfile import BadZipFile
 import joblib
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from pymongo import DESCENDING, MongoClient, ReturnDocument, timeout as mongo_timeout
@@ -29,7 +31,10 @@ from .ai import metadata as ai_metadata
 from .ai_cache import cached_summary, create_summary, delete_summaries
 from . import amazon_archive
 from .apify_reviews import AcquisitionError, ApifySettings, choose_provider, local_pilot_enabled
-from .auth import Owner, Settings, initialize_indexes, rate_limit, router as auth_router
+from .auth import (
+    Owner, Settings, account_owner, digest, extension_account, extension_origin_from_env, initialize_indexes,
+    rate_limit, require_account, router as auth_router,
+)
 from .comparison import PROJECTION as COMPARISON_PROJECTION, comparison_report
 from .enrichednow_reviews import EnrichedSettings, choose_enriched
 from .google_login import router as google_router
@@ -45,7 +50,44 @@ LOGGER = logging.getLogger(__name__)
 BACKEND = Path(__file__).resolve().parent
 BODY_LIMIT = 4_000_000
 ANALYSIS_ID = re.compile(r"[a-f0-9]{32}")
+EXTENSION_REQUEST_ID = re.compile(r"^[a-f0-9]{32}$")
+EXTENSION_MARKETPLACES = {
+    "amazon.in", "flipkart.com", "aliexpress.com", "walmart.com", "target.com", "wayfair.com",
+    "meesho.com", "nykaa.com",
+}
 LOCAL_ANALYSIS_SLOTS = BoundedSemaphore(3)
+
+
+@dataclass(frozen=True)
+class MarketplaceRequester:
+    owner: str
+    source: str
+    extension: bool
+
+
+def marketplace_requester(request: Request, scope: str):
+    if request.headers.get("authorization"):
+        user = extension_account(request, scope)
+        return MarketplaceRequester(account_owner(user), "browser_extension", True)
+    user = require_account(request)
+    return MarketplaceRequester(account_owner(user), "website", False)
+
+
+def marketplace_read_requester(request: Request):
+    return marketplace_requester(request, "marketplace:read")
+
+
+def marketplace_analysis_requester(request: Request):
+    return marketplace_requester(request, "marketplace:analyze")
+
+
+def extension_read_owner(request: Request):
+    return account_owner(extension_account(request, "marketplace:read"))
+
+
+MarketplaceReadRequester = Annotated[MarketplaceRequester, Depends(marketplace_read_requester)]
+MarketplaceAnalysisRequester = Annotated[MarketplaceRequester, Depends(marketplace_analysis_requester)]
+ExtensionReadOwner = Annotated[str, Depends(extension_read_owner)]
 
 
 class LimitRequestBody:
@@ -184,6 +226,14 @@ def storage_ready(state, deadline):
 
 
 app = FastAPI(title="ReviewTrust", version="1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[extension_origin_from_env()],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type", "X-ReviewTrust-Request-ID"],
+    expose_headers=["Retry-After"],
+    max_age=600,
+)
 app.add_middleware(LimitRequestBody)
 app.include_router(auth_router)
 app.include_router(google_router)
@@ -301,6 +351,7 @@ def save_analysis(request, owner, records, *, progress, archive=None, allow_exte
     if analysis_cancelled(db, owner, start_epoch, progress_id):
         progress("cancelled")
         raise HTTPException(409, "Analysis was cancelled because history was cleared.")
+    analysis_source = metadata.pop("analysis_source", "website")
     result = analyze_multilingual(
         reviews, require_model(request), owner=owner, screening=request.app.state.screening,
         allow_external=allow_external and archive is None,
@@ -310,6 +361,7 @@ def save_analysis(request, owner, records, *, progress, archive=None, allow_exte
         ),
         **metadata,
     )
+    result["analysisSource"] = analysis_source
     if archive:
         # Keep derived results only. The research release does not separately license review-text redistribution.
         result.update(reviewArchive=archive, analyzedReviews=[], unassessedReviews=[], positiveTopics=[], negativeTopics=[])
@@ -523,24 +575,85 @@ def select_live_provider(request, site):
     return "Apify", settings
 
 
+def configured_live_source(request, site, product=None, *, check_storage=True):
+    if not live_retrieval_enabled():
+        raise AcquisitionError(503, "Live review retrieval is currently disabled.")
+    provider_name, settings = select_live_provider(request, site)
+    product = product or normalize_marketplace_url(_example_url_for_site(site))
+    plan = choose_enriched(settings, product) if provider_name == "EnrichedNow" else choose_provider(settings, product)
+    model = require_model(request)
+    if (model["evaluation"].get("study") != "amazon"
+            or model["evaluation"].get("selectedModel") != "Logistic Regression"
+            or request.app.state.screening != {"method": "ml-only", "threshold": 49, "source": "Amazon validation"}):
+        raise AcquisitionError(503, "Live retrieval requires the released Amazon Logistic Regression artifact at cutoff 49.")
+    if check_storage and not request.app.state.storage_ready and not storage_ready(request.app.state, 2):
+        raise AcquisitionError(503, "Analysis storage is initializing. Try again in a moment.")
+    return provider_name, settings, plan
+
+
+def _example_url_for_site(site):
+    examples = {
+        "amazon.in": "https://www.amazon.in/dp/B08N5WRWNW",
+        "flipkart.com": "https://www.flipkart.com/product/p/itm12345678",
+        "myntra.com": "https://www.myntra.com/tops/brand/product/27950524/buy",
+        "meesho.com": "https://www.meesho.com/example/p/1a2b3c",
+        "nykaa.com": "https://www.nykaa.com/example/p/1234567",
+        "aliexpress.com": "https://www.aliexpress.com/item/1005001234567890.html",
+        "walmart.com": "https://www.walmart.com/ip/123456",
+        "target.com": "https://www.target.com/p/example/-/A-12345678",
+        "wayfair.com": "https://www.wayfair.com/brand/pdp/example-abcd1234.html",
+    }
+    return examples[site]
+
+
 @app.get("/api/analyze/url/sources")
-def url_sources(request: Request, owner: Owner):
-    live_sites = set()
-    if live_retrieval_enabled():
-        for site in MARKETPLACE_ADAPTERS:
+def url_sources(request: Request, requester: MarketplaceReadRequester):
+    live_sources = {}
+    storage_available = request.app.state.storage_ready or storage_ready(request.app.state, 2)
+    for site in MARKETPLACE_ADAPTERS:
+        if not storage_available:
+            live_sources[site] = {"live": False, "reason": "Analysis storage is unavailable."}
+        else:
             try:
-                select_live_provider(request, site)
-            except AcquisitionError:
-                continue
-            live_sites.add(site)
+                provider, settings, plan = configured_live_source(request, site, check_storage=False)
+                live_sources[site] = {"live": True, "provider": provider, "reviewLimit": plan.limit}
+            except AcquisitionError as error:
+                live_sources[site] = {"live": False, "reason": error.detail}
     return JSONResponse({
         "historical": bool(os.environ.get("REVIEWTRUST_HISTORICAL_REVIEWS", "").strip()),
         "marketplaces": [
             {"site": site, "label": adapter.label, "shortHosts": [host for host, _ in adapter.short_links],
-             "live": site in live_sites}
+             **live_sources[site]}
             for site, adapter in MARKETPLACE_ADAPTERS.items()
         ],
     }, headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/api/extension/availability")
+def extension_availability(request: Request, owner: ExtensionReadOwner,
+                           url: Annotated[str, Query(max_length=2048)]):
+    try:
+        product = resolve_product(request, owner, url)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    if product.site not in EXTENSION_MARKETPLACES:
+        raise HTTPException(422, "This marketplace is not supported by the ReviewTrust extension.")
+    try:
+        provider, _settings, plan = configured_live_source(request, product.site, product)
+        available = True
+        detail = None
+    except AcquisitionError as error:
+        provider, plan, available, detail = None, None, False, error.detail
+    return {
+        "marketplace": product.marketplace,
+        "site": product.site,
+        "productId": product.product_id,
+        "productUrl": product.url,
+        "available": available,
+        "provider": provider,
+        "reviewLimit": plan.limit if plan else None,
+        "detail": detail,
+    }
 
 
 @app.post("/api/analyze/url/historical", status_code=201)
@@ -573,47 +686,75 @@ def historical_url_analysis(request: Request, owner: Owner, progress: LocalProgr
 
 @app.post("/api/analyze/url/live", status_code=202)
 def start_live_analysis(
-    request: Request, background: BackgroundTasks, owner: Owner, url: Annotated[str, Form(max_length=2048)],
+    request: Request, background: BackgroundTasks, requester: MarketplaceAnalysisRequester,
+    url: Annotated[str, Form(max_length=2048)],
 ):
-    if not live_retrieval_enabled():
-        raise HTTPException(503, "Live review retrieval is currently disabled.")
+    owner = requester.owner
     try:
         product = resolve_product(request, owner, url)
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
+    request_id = request.headers.get("x-reviewtrust-request-id")
+    if requester.extension and not EXTENSION_REQUEST_ID.fullmatch(request_id or ""):
+        raise HTTPException(422, "The extension analysis request ID is invalid.")
 
     state = request.app.state
     try:
         if product.site not in MARKETPLACE_ADAPTERS:
             raise AcquisitionError(422, "Use a product link from a supported marketplace.")
-        provider_name, settings = select_live_provider(request, product.site)
+        if requester.extension and product.site not in EXTENSION_MARKETPLACES:
+            raise AcquisitionError(422, "This marketplace is not supported by the ReviewTrust extension.")
+        if request_id:
+            request_key = digest(f"{owner}:{request_id}")
+            stored_request = state.collection.database.extension_requests.find_one(
+                {"_id": request_key, "owner": owner},
+            )
+            if stored_request:
+                if stored_request["productKey"] != f"{product.site}:{product.product_id}":
+                    raise AcquisitionError(409, "This extension request ID was already used for a different product.")
+                saved_job = stores(state.collection)[0].find_one({"_id": stored_request["jobId"], "owner": owner})
+                if saved_job is None:
+                    raise AcquisitionError(409, "The previous extension request expired. Start a new analysis.")
+                return public_job(saved_job)
+        provider_name, settings, plan = configured_live_source(request, product.site, product)
         enriched = provider_name == "EnrichedNow"
         pilot = not enriched and settings.local_pilot
         if pilot:
             settings = pilot_settings_for_product(settings, product)
-        plan = choose_enriched(settings, product) if enriched else choose_provider(settings, product)
-        model = require_model(request)
-        if (model["evaluation"].get("study") != "amazon"
-                or model["evaluation"].get("selectedModel") != "Logistic Regression"
-                or state.screening != {"method": "ml-only", "threshold": 49, "source": "Amazon validation"}):
-            raise AcquisitionError(503, "Live retrieval requires the released Amazon Logistic Regression artifact at cutoff 49.")
-        if not state.storage_ready and not storage_ready(state, 2):
-            raise AcquisitionError(503, "Analysis storage is initializing. Try again in a moment.")
+            plan = choose_provider(settings, product)
         jobs, ledger = stores(state.collection)
         start_epoch = current_history_epoch(state.collection.database, owner)
         job_id = uuid4().hex
-        job = job_document(job_id, owner, product, plan, settings.run_timeout, provider_name, start_epoch=start_epoch)
+        job = job_document(
+            job_id, owner, product, plan, settings.run_timeout, provider_name, start_epoch=start_epoch,
+            analysis_source=requester.source,
+        )
         active = {"owner": owner, "productKey": job["productKey"], "active": True}
         if existing := jobs.find_one(active):
-            return queued_job(existing)
+            if request_id:
+                remember_extension_request(
+                    state.collection.database, owner, request_id, existing["productKey"], existing["_id"],
+                )
+            return public_job(existing)
         rate_limit(request, "marketplace-intake", email=owner, limit=60, account_limit=15, per_account_only=True)
+        if request_id:
+            registered = remember_extension_request(
+                state.collection.database, owner, request_id, job["productKey"], job_id,
+            )
+            if registered:
+                return public_job(registered)
         try:
             jobs.insert_one(job)
         except DuplicateKeyError:
             existing = jobs.find_one(active)
             if existing is None:
                 raise AcquisitionError(409, "A previous retrieval just finished. Check history or submit the product again.") from None
-            return queued_job(existing)
+            if request_id:
+                state.collection.database.extension_requests.update_one(
+                    {"_id": digest(f"{owner}:{request_id}"), "owner": owner, "jobId": job_id},
+                    {"$set": {"jobId": existing["_id"]}},
+                )
+            return public_job(existing)
         try:
             previous = None if enriched else cached_reviews(state.collection, owner, product, plan, settings)
             if previous is None and not pilot:
@@ -631,13 +772,70 @@ def start_live_analysis(
     return queued_job(job)
 
 
+def remember_extension_request(db, owner, request_id, product_key, job_id):
+    record = {
+        "_id": digest(f"{owner}:{request_id}"), "owner": owner, "requestId": request_id,
+        "productKey": product_key, "jobId": job_id,
+        "expiresAt": datetime.now(timezone.utc) + timedelta(days=1),
+    }
+    try:
+        db.extension_requests.insert_one(record)
+    except DuplicateKeyError:
+        existing = db.extension_requests.find_one({"_id": record["_id"], "owner": owner})
+        if existing is None or existing["productKey"] != product_key:
+            raise AcquisitionError(409, "This extension request ID was already used for a different product.")
+        job = db["marketplace_jobs"].find_one({"_id": existing["jobId"], "owner": owner})
+        if job is None:
+            raise AcquisitionError(409, "The extension request is already being registered. Retry with the same request ID.")
+        return job
+    return None
+
+
 def queued_job(job):
-    return {"id": job["_id"], "stage": "queued",
-            **{key: job[key] for key in ("marketplace", "provider", "productId", "reviewLimit")}}
+    return {"id": job["_id"], "stage": job.get("stage", "queued"),
+            **{key: job[key] for key in ("marketplace", "provider", "productId", "reviewLimit") if key in job}}
+
+
+def public_job(job):
+    public = ("marketplace", "provider", "productId", "reviewLimit", "providerStatus", "retrievedCount",
+              "analysisId", "detail", "errorStatus", "reconciliationRequired")
+    return {"id": job["_id"], "stage": job.get("stage", "queued"),
+            **{key: job[key] for key in public if key in job}}
 
 
 @app.get("/api/marketplace/jobs/{job_id}")
-def live_status(request: Request, owner: Owner, job_id: str):
+def live_status(request: Request, requester: MarketplaceReadRequester, job_id: str):
+    return live_status_for_owner(request, requester.owner, job_id)
+
+
+@app.get("/api/extension/requests/{request_id}")
+def extension_request_status(request: Request, owner: ExtensionReadOwner, request_id: str):
+    if not EXTENSION_REQUEST_ID.fullmatch(request_id):
+        raise HTTPException(404, "This extension request was not found.")
+    record = request.app.state.collection.database.extension_requests.find_one(
+        {"_id": digest(f"{owner}:{request_id}"), "owner": owner},
+        {"jobId": 1},
+    )
+    if record is None:
+        raise HTTPException(404, "This extension request was not found.")
+    return extension_job_for_owner(request, owner, record["jobId"])
+
+
+@app.get("/api/extension/jobs/{job_id}")
+def extension_live_status(request: Request, owner: ExtensionReadOwner, job_id: str):
+    return extension_job_for_owner(request, owner, job_id)
+
+
+def extension_job_for_owner(request: Request, owner: str, job_id: str):
+    job = live_status_for_owner(request, owner, job_id)
+    public = (
+        "id", "stage", "marketplace", "productId", "reviewLimit", "providerStatus",
+        "retrievedCount", "analysisId", "detail", "errorStatus", "reconciliationRequired",
+    )
+    return {key: job[key] for key in public if key in job}
+
+
+def live_status_for_owner(request: Request, owner: str, job_id: str):
     if not ANALYSIS_ID.fullmatch(job_id):
         raise HTTPException(404, "This retrieval job was not found.")
     collection = request.app.state.collection
@@ -677,6 +875,31 @@ def live_status(request: Request, owner: Owner, job_id: str):
     return result
 
 
+@app.get("/api/extension/session")
+def extension_session(request: Request):
+    user = extension_account(request, "marketplace:read")
+    return {"user": {
+        "id": user["_id"], "name": user["name"], "email": user["email"],
+        "method": "google" if "googleSub" in user else "password",
+    }}
+
+
+@app.get("/api/extension/analyses/{analysis_id}")
+def extension_analysis(request: Request, owner: ExtensionReadOwner, analysis_id: str):
+    if not ANALYSIS_ID.fullmatch(analysis_id):
+        raise HTTPException(404, "Analysis was not found in your history.")
+    fields = (
+        "id", "productName", "marketplace", "trustScore", "totalReviews", "classificationCounts",
+        "languageCoverage", "reviewAcquisition", "analysisDate", "analysisSource",
+    )
+    result = request.app.state.collection.find_one(
+        {"_id": analysis_id, "owner": owner}, {"_id": 0, **dict.fromkeys(fields, 1)},
+    )
+    if result is None:
+        raise HTTPException(404, "Analysis was not found in your history.")
+    return result
+
+
 @app.post("/api/marketplace/jobs/{job_id}/cancel")
 def cancel_live_job(request: Request, owner: Owner, job_id: str):
     if not ANALYSIS_ID.fullmatch(job_id):
@@ -691,7 +914,7 @@ def cancel_live_job(request: Request, owner: Owner, job_id: str):
         raise HTTPException(409, "This retrieval already finished.")
     if job["stage"] not in {"failed", "cancelled"}:
         mark_cancelled_ids(db, owner, [job_id], reason="user-cancelled")
-    return live_status(request, owner, job_id)
+    return live_status_for_owner(request, owner, job_id)
 
 
 HistoryMarketplace = Literal["Amazon", "Flipkart", "Myntra", "AliExpress", "Walmart", "Target", "Wayfair", "Meesho", "Nykaa",
@@ -718,7 +941,10 @@ def history(
             filters["analysisDate"]["$gte"] = start.isoformat()
         if end:
             filters["analysisDate"]["$lte"] = end.isoformat() + "\uffff"
-    fields = ("id", "productName", "marketplace", "inputSource", "analysisDate", "trustScore", "totalReviews")
+    fields = (
+        "id", "productName", "marketplace", "inputSource", "analysisSource", "analysisDate", "trustScore",
+        "totalReviews",
+    )
     projection = {"_id": 0, **dict.fromkeys(fields, 1)}
     cursor = request.app.state.collection.find(filters, projection)
     entries = list(cursor.sort([("analysisDate", DESCENDING), ("_id", DESCENDING)]).skip(offset).limit(26))

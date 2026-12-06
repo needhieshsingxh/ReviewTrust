@@ -32,8 +32,9 @@ export async function endSession() {
   await request("auth/logout", { method: "POST" }, false);
 }
 
-export async function startGoogleLogin() {
-  const { url } = await (await request("auth/google/start", { method: "POST" }, false)).json();
+export async function startGoogleLogin(next?: string) {
+  const query = next ? `?next=${encodeURIComponent(next)}` : "";
+  const { url } = await (await request(`auth/google/start${query}`, { method: "POST" }, false)).json();
   window.location.assign(url);
 }
 

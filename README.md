@@ -74,6 +74,23 @@ For this release, use `bash scripts/setup-local.sh --multilingual --artifact-dir
 
 5. Create an account with **Sign in → Create an account**, then open **Analyze**. On localhost, paste an Amazon.com product URL or search the historical catalog and choose **Select URL**, then click **Analyze Product**. Amazon India and Flipkart URLs default to the live source. You can choose the source explicitly. Download the PDF and CSV or reopen the result from **History**. Manual reviews, CSV, configured snapshots and the 169-review synthetic demo remain available. **Evaluation** shows the active deployment and both research studies.
 
+## Browser extension
+
+The Manifest V3 extension supports Brave and Google Chrome. Its `/extension` page documents installation and downloads the built ZIP. Product detection supports Amazon India, Flipkart, AliExpress, Walmart, Target, Wayfair, Meesho and Nykaa; actual analysis availability is checked against the backend's authorized provider configuration. Meesho and Nykaa are currently unavailable for live retrieval in production. No provider request starts until you explicitly click **Analyze Product**.
+
+The extension uses the existing ReviewTrust account, including existing Google sign-in. Website approval creates a two-minute, single-use PKCE code; the extension exchanges it for a scoped credential that expires after eight hours and is stored in Chromium extension storage. The backend stores only a hash of the credential. Analysis jobs and reports remain scoped to the signed-in account and appear in the same history, comparison and exports. Popup closure does not cancel a running job. See [browser extension development and security](docs/BROWSER_EXTENSION.md).
+
+Build the real downloadable ZIP reproducibly with:
+
+```sh
+npm run package:extension
+npm run test:extension
+```
+
+Install by downloading and extracting the ZIP, opening `brave://extensions/` or `chrome://extensions/`, enabling **Developer mode**, choosing **Load unpacked**, and selecting the extracted `extension` directory. Pin ReviewTrust, open a supported product page, and sign in when prompted. The latest deployed website does not support this not-yet-deployed branch's new authorization and extension API routes; use the local development setup below until a deployment is explicitly approved.
+
+For local development, set `REVIEWTRUST_EXTENSION_ID` to the ID derived from the bundled manifest public key (the default above), and set `REVIEWTRUST_PUBLIC_ORIGIN=http://127.0.0.1:3000`. Load the unpacked extension, open its service worker DevTools console, then set the API website origin with `chrome.storage.local.set({reviewtrustSiteOrigin:"http://127.0.0.1:3000"})`. Keep the existing Next.js same-origin API rewrite and backend running. The extension's loopback host permission is only for local development.
+
 ## Release deployment
 
 The [academic deployment guide](docs/DEPLOYMENT.md) gives the single-host sizing, exact Compose and asset-provisioning commands, readiness checks, and the conditions for keeping the archive loopback-only.
@@ -129,6 +146,7 @@ cmp docs/SCREENING_EVALUATION_RESULTS.json backend/artifacts/screening-reproduce
 | `REVIEWTRUST_SNAPSHOTS` | `backend/snapshots` | Backend path to permitted review snapshots |
 | `REVIEWTRUST_API_ORIGIN` | `http://127.0.0.1:8000` | Frontend rewrite target. Set before build and start for a different backend origin |
 | `REVIEWTRUST_PUBLIC_ORIGIN` | `http://127.0.0.1:3000` | Exact browser-facing Next.js origin. Use HTTPS outside loopback |
+| `REVIEWTRUST_EXTENSION_ID` | Bundled extension ID | Chromium extension identity used for exact-origin authorization and API CORS |
 | `REVIEWTRUST_SESSION_HOURS` | `168` | Absolute cookie and server session lifetime, 1–720 hours |
 | `REVIEWTRUST_TRUSTED_PROXIES` | Unset | Optional comma-separated trusted proxy IPs/CIDRs; unset ignores all forwarding headers |
 | `REVIEWTRUST_CLIENT_IP_HEADER` | `x-forwarded-for` | Header read only from `REVIEWTRUST_TRUSTED_PROXIES`: `x-forwarded-for` or `x-real-ip` |

@@ -108,6 +108,8 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *
     collection = state.collection
     db = collection.database
     jobs, ledger = stores(collection)
+    persisted_job = jobs.find_one({"_id": job_id, "owner": owner}, {"analysisSource": 1})
+    analysis_source = persisted_job.get("analysisSource", "website") if persisted_job else "website"
     reconciliation = {}
     provider = None
     paid_started = False
@@ -261,6 +263,7 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *
             product_id=product.product_id,
             provenance=f"{provider_name} · {plan.reference}",
         )
+        result["analysisSource"] = analysis_source
         if source_reviews:
             for review in [*result["analyzedReviews"], *result.get("unassessedReviews", [])]:
                 review["sourceReview"] = source_reviews[review["review_id"]]
@@ -303,11 +306,12 @@ def run_marketplace_job(state, job_id, owner, product, plan, settings, cached, *
             provider.close()
 
 
-def job_document(job_id, owner, product, plan, timeout, provider_name="Apify", *, start_epoch=0):
+def job_document(job_id, owner, product, plan, timeout, provider_name="Apify", *, start_epoch=0,
+                 analysis_source="website"):
     return {
         "_id": job_id, "owner": owner, "stage": "queued", "provider": provider_name, "active": True,
         "marketplace": product.marketplace, "productId": product.product_id, "productKey": product_key(product),
-        "reviewLimit": plan.limit, "historyEpoch": start_epoch,
+        "reviewLimit": plan.limit, "historyEpoch": start_epoch, "analysisSource": analysis_source,
         "deadline": time.time() + timeout + 90,
         "expiresAt": datetime.now(timezone.utc) + timedelta(days=1),
     }

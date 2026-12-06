@@ -10,6 +10,8 @@
     "generate:data": "node scripts/generateDemoData.js",
     "test:engine": "node --import tsx scripts/testEngine.mjs",
     "test:consistency": "node --import tsx scripts/testConsistency.mjs",
+    "test:extension": "node --test extension/tests/*.test.mjs",
+    "package:extension": "python3 scripts/package_extension.py",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],

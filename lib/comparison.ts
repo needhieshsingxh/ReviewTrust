@@ -2,7 +2,7 @@ import { request, saveDownload, type AnalysisInput } from "@/lib/api";
 import type { AnalysisResult, ReviewAcquisition, ReviewArchive } from "@/types/analysis";
 
 export type ComparisonEntry = Pick<AnalysisResult,
-  "productName" | "productId" | "marketplace" | "inputSource" | "isDemoDataset" | "provenance" |
+  "productName" | "productId" | "marketplace" | "inputSource" | "analysisSource" | "isDemoDataset" | "provenance" |
   "analysisDate" | "modelName" | "modelDataset" | "datasetDigest" | "scoringVersion" | "screening" |
   "totalReviews" | "trustScore" | "originalRating" | "adjustedRating" | "languageCoverage"
 > & {

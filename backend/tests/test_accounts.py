@@ -1,11 +1,13 @@
 """Account, history, and Google callback integration checks with a disposable MongoDB."""
 
 import hashlib
+import base64
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import timedelta, timezone
 from threading import Event
+from time import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -17,13 +19,29 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from pymongo import MongoClient
 
-from backend.auth import digest, now
+from backend.auth import Settings, digest, now
+from backend.google_login import google_return_path
 from backend.main import app
 from backend.tests.auth_support import ORIGIN, PASSWORD, ensure_test_bundle, register
 
 MONGO_URI = os.environ.get("REVIEWTRUST_TEST_MONGO_URI")
 ORIGIN_HEADER = {"Origin": ORIGIN}
 LEGACY = "1" * 64
+
+
+class GoogleReturnPathTests(unittest.TestCase):
+    def test_extension_authorization_return_is_validated_and_same_origin(self):
+        settings = Settings(ORIGIN, 604800)
+        next_path = (
+            "/extension/authorize?code_challenge=" + "a" * 43 + "&state=" + "b" * 43
+            + "&redirect_uri=" + settings.extension_redirect_uri.replace(":", "%3A").replace("/", "%2F")
+        )
+        self.assertEqual(google_return_path(next_path, settings), next_path)
+        self.assertEqual(google_return_path("https://attacker.invalid/extension/authorize", settings), "/profile")
+        self.assertEqual(
+            google_return_path("/extension/authorize?state=bad&redirect_uri=https%3A%2F%2Fattacker.invalid", settings),
+            "/profile",
+        )
 
 
 @unittest.skipUnless(MONGO_URI, "Set REVIEWTRUST_TEST_MONGO_URI for real MongoDB integration tests.")
@@ -37,6 +55,7 @@ class AccountTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {
             "REVIEWTRUST_MONGO_URI": MONGO_URI, "REVIEWTRUST_MONGO_DB": name, "REVIEWTRUST_PUBLIC_ORIGIN": ORIGIN,
             "REVIEWTRUST_SESSION_HOURS": "168", "GOOGLE_OAUTH_CLIENT_ID": "", "GOOGLE_OAUTH_CLIENT_SECRET": "",
+            "REVIEWTRUST_EXTENSION_ID": "jnidcblgjlgpekhpjgeljhfnifikjagd",
         }))
         self.client = self.enterContext(TestClient(app))
         self.enterContext(ensure_test_bundle(app))
@@ -148,6 +167,124 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/analyses", headers=owner).json()["entries"], [])
         self.assertEqual(self.client.get(f"/api/analyses/{foreign}", headers=other).status_code, 200)
 
+    def test_extension_pkce_scopes_owner_isolation_revocation_and_idempotency(self):
+        user, website = register(self.client, "ExtensionOwner")
+        _, other_website = register(self.client, "ExtensionOther")
+        own_analysis = self.make("Extension-owned product", website)
+        other_analysis = self.make("Other account product", other_website)
+        self.db.analyses.update_one({"_id": own_analysis}, {"$set": {"analysisSource": "browser_extension"}})
+
+        extension_origin = app.state.auth.extension_origin
+        redirect_uri = app.state.auth.extension_redirect_uri
+        verifier = "v" * 43
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        code_response = self.client.post(
+            "/api/auth/extension/code", headers=website,
+            json={"code_challenge": challenge, "redirect_uri": redirect_uri},
+        )
+        self.assertEqual(code_response.status_code, 201, code_response.text)
+        code = code_response.json()["code"]
+
+        wrong_origin = self.client.post(
+            "/api/auth/extension/token",
+            headers={"Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            json={"code": code, "code_verifier": verifier, "redirect_uri": redirect_uri},
+        )
+        self.assertEqual(wrong_origin.status_code, 403)
+        extension_headers = {"Origin": extension_origin}
+        wrong_verifier = self.client.post(
+            "/api/auth/extension/token", headers=extension_headers,
+            json={"code": code, "code_verifier": "x" * 43, "redirect_uri": redirect_uri},
+        )
+        self.assertEqual(wrong_verifier.status_code, 401)
+        exchanged = self.client.post(
+            "/api/auth/extension/token", headers=extension_headers,
+            json={"code": code, "code_verifier": verifier, "redirect_uri": redirect_uri},
+        )
+        self.assertEqual(exchanged.status_code, 200, exchanged.text)
+        token = exchanged.json()["access_token"]
+        session_headers = {**extension_headers, "Authorization": f"Bearer {token}"}
+        self.assertEqual(exchanged.json()["expires_in"], 8 * 60 * 60)
+        self.assertEqual(exchanged.json()["scope"], "marketplace:read marketplace:analyze")
+        stored_session = self.db.extension_sessions.find_one({"_id": digest(token)})
+        self.assertIsNotNone(stored_session)
+        expires_at = stored_session["expiresAt"]
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        self.assertLessEqual(expires_at, now() + timedelta(hours=8))
+        self.assertGreater(expires_at, now())
+        self.assertEqual(self.client.post(
+            "/api/auth/extension/token", headers=extension_headers,
+            json={"code": code, "code_verifier": verifier, "redirect_uri": redirect_uri},
+        ).status_code, 401)
+        self.assertEqual(self.client.get("/api/extension/session", headers=session_headers).json()["user"]["id"], user["id"])
+        extension_analysis_response = self.client.get(
+            f"/api/extension/analyses/{own_analysis}", headers=session_headers,
+        )
+        self.assertEqual(extension_analysis_response.status_code, 200, extension_analysis_response.text)
+        extension_analysis = extension_analysis_response.json()
+        self.assertEqual(extension_analysis["analysisSource"], "browser_extension")
+        self.assertNotIn("analyzedReviews", extension_analysis)
+        self.assertNotIn("unassessedReviews", extension_analysis)
+        history = self.client.get("/api/analyses", headers=website).json()["entries"]
+        history_entry = next(item for item in history if item["id"] == own_analysis)
+        self.assertEqual(history_entry["analysisSource"], "browser_extension")
+        self.assertEqual(self.client.get(f"/api/analyses/{own_analysis}", headers=website).status_code, 200)
+        self.assertEqual(self.client.get(
+            f"/api/extension/analyses/{other_analysis}", headers=session_headers,
+        ).status_code, 404)
+
+        request_id = "f" * 32
+        job_id = "e" * 32
+        owner_id = "account:" + user["id"]
+        self.db.marketplace_jobs.insert_one({
+            "_id": job_id, "owner": owner_id, "stage": "running", "active": True,
+            "deadline": time() + 600, "marketplace": "Amazon", "provider": "Apify",
+            "productId": "B08N5WRWNW", "reviewLimit": 5, "providerRunId": "private-provider-run",
+        })
+        self.db.extension_requests.insert_one({
+            "_id": digest(f"{owner_id}:{request_id}"), "owner": owner_id,
+            "requestId": request_id, "productKey": "amazon.in:B08N5WRWNW", "jobId": job_id,
+        })
+        status = self.client.get(f"/api/extension/requests/{request_id}", headers=session_headers)
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertEqual(status.json()["stage"], "running")
+        self.assertNotIn("providerRunId", status.json())
+
+        with patch("backend.main.configured_live_source", side_effect=AssertionError("provider selection should not run")):
+            replay = self.client.post(
+                "/api/analyze/url/live",
+                headers={**session_headers, "X-ReviewTrust-Request-ID": request_id},
+                data={"url": "https://www.amazon.in/dp/B08N5WRWNW"},
+            )
+        self.assertEqual(replay.status_code, 202, replay.text)
+        self.assertEqual(replay.json()["id"], job_id)
+        other_token = self.client.post(
+            "/api/auth/extension/code",
+            headers=other_website,
+            json={"code_challenge": challenge, "redirect_uri": redirect_uri},
+        )
+        self.assertEqual(other_token.status_code, 201, other_token.text)
+        other_code = other_token.json()["code"]
+        other_exchange = self.client.post(
+            "/api/auth/extension/token", headers=extension_headers,
+            json={"code": other_code, "code_verifier": verifier, "redirect_uri": redirect_uri},
+        )
+        self.assertEqual(other_exchange.status_code, 200, other_exchange.text)
+        other_headers = {**extension_headers, "Authorization": f"Bearer {other_exchange.json()['access_token']}"}
+        self.assertEqual(self.client.get(
+            f"/api/extension/requests/{request_id}", headers=other_headers,
+        ).status_code, 404)
+
+        self.db.extension_sessions.update_one(
+            {"_id": digest(token)}, {"$set": {"expiresAt": now() - timedelta(seconds=1)}},
+        )
+        self.assertEqual(self.client.get("/api/extension/session", headers=session_headers).status_code, 401)
+        revoked = self.client.post("/api/auth/extension/revoke", headers=session_headers)
+        self.assertEqual(revoked.status_code, 204)
+        self.assertIsNone(self.db.extension_sessions.find_one({"_id": digest(token)}))
+        self.assertEqual(self.client.get("/api/extension/session", headers=session_headers).status_code, 401)
+
     def test_legacy_claim_is_explicit_exclusive_and_retryable(self):
         user, owner = register(self.client, "Owner")
         _, other = register(self.client, "Other")
@@ -174,8 +311,9 @@ class AccountTests(unittest.TestCase):
         settings = app.state.auth.__class__(ORIGIN, 604800, "test-client", "test-secret")
         signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
-        def start_flow():
-            response = self.client.post(start, headers=ORIGIN_HEADER)
+        def start_flow(next_path=None):
+            options = {"params": {"next": next_path}} if next_path else {}
+            response = self.client.post(start, headers=ORIGIN_HEADER, **options)
             self.assertEqual(response.status_code, 200, response.text)
             params = {name: values[0] for name, values in parse_qs(urlsplit(response.json()["url"]).query).items()}
             self.assertEqual(params["code_challenge_method"], "S256")
@@ -210,9 +348,13 @@ class AccountTests(unittest.TestCase):
             params = start_flow()
             self.assertTrue(complete(params, "invalid", "fresh@example.com", audience="wrong").headers["location"].endswith("google=failed"))
             self.assertTrue(complete(start_flow(), "claimed", "owner@example.com").headers["location"].endswith("google=existing"))
-            params = start_flow()
+            return_path = (
+                "/extension/authorize?code_challenge=" + "a" * 43 + "&state=" + "b" * 43
+                + "&redirect_uri=" + settings.extension_redirect_uri.replace(":", "%3A").replace("/", "%2F")
+            )
+            params = start_flow(return_path)
             outcome = complete(params, "fresh-google-subject", "fresh@example.com")
-            self.assertEqual(outcome.headers["location"], ORIGIN + "/profile")
+            self.assertEqual(outcome.headers["location"], ORIGIN + return_path)
             self.assertEqual(self.client.get("/api/auth/session").json()["user"]["method"], "google")
             self.assertIsNone(self.db.users.find_one({"emailKey": "fresh@example.com"}).get("passwordHash"))
             self.assertEqual(self.client.get(callback, params={"state": params["state"], "code": "code"},

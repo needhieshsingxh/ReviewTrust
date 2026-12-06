@@ -17,6 +17,7 @@ export function Navbar() {
     { href: "/dashboard", label: "Dashboard" },
     { href: "/compare", label: "Compare" },
     { href: "/history", label: "History" },
+    { href: "/extension", label: "Extension" },
     { href: "/evaluation", label: "Model Performance" },
   ];
 

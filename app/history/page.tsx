@@ -180,6 +180,9 @@ export default function History() {
                   <p className="text-xs text-muted-foreground">
                     {entry.marketplace || entry.inputSource} · {entry.totalReviews} reviews · <time dateTime={entry.analysisDate}>{new Date(entry.analysisDate).toLocaleString()}</time>
                   </p>
+                  <p className="text-xs text-muted-foreground">
+                    Source: {entry.analysisSource === "browser_extension" ? "Browser Extension" : "Website"}
+                  </p>
                   <p className="text-xs text-muted-foreground">Experimental trust score {entry.trustScore === null ? "unavailable" : `${entry.trustScore.toFixed(1)}/100`}</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">

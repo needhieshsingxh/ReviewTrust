@@ -29,7 +29,7 @@ type ApiAnalysisResult = Omit<AnalysisResult,
 
 export interface HistoryPage {
   entries: (Pick<AnalysisResult,
-    "analysisDate" | "productName" | "marketplace" | "inputSource" | "trustScore" | "totalReviews"
+    "analysisDate" | "productName" | "marketplace" | "inputSource" | "analysisSource" | "trustScore" | "totalReviews"
   > & { id: string })[];
   nextOffset: number | null;
 }

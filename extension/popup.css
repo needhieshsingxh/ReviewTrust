@@ -1,0 +1,90 @@
+:root {
+  color-scheme: light;
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --muted: #526176;
+  --card: #ffffff;
+  --border: #e2e8f0;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --warning: #92400e;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #090d16;
+  --foreground: #f1f5f9;
+  --muted: #94a3b8;
+  --card: #111827;
+  --border: #334155;
+  --primary: #3b82f6;
+  --primary-hover: #60a5fa;
+  --warning: #fbbf24;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  width: 360px;
+  min-height: 260px;
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+button {
+  min-height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+button:disabled { cursor: wait; opacity: .6; }
+.hidden { display: none !important; }
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.brand img { border-radius: 6px; }
+.icon-button { min-height: 32px; width: 34px; margin-left: auto; font-size: 18px; }
+main { padding: 14px 16px 16px; }
+.status { margin: 0 0 12px; color: var(--muted); }
+.product, .availability, .progress, .result, .account {
+  margin: 10px 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+}
+.eyebrow { margin: 0 0 4px; font-size: 12px; font-weight: 700; }
+.url { margin: 0; overflow-wrap: anywhere; color: var(--muted); font-size: 11px; }
+.account { font-size: 12px; }
+.availability { color: var(--muted); font-size: 12px; }
+.progress { color: var(--muted); }
+.result h2 { margin: 0 0 5px; font-size: 14px; }
+.score { margin: 7px 0; color: var(--primary); font-size: 25px; font-weight: 800; }
+.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.metric { padding: 8px 5px; border-radius: 6px; background: var(--background); text-align: center; }
+.metric strong, .metric span { display: block; }
+.metric strong { font-size: 14px; }
+.metric span { color: var(--muted); font-size: 10px; }
+.warning { margin: 8px 0 0; color: var(--warning); font-size: 12px; }
+.actions { display: grid; gap: 8px; margin-top: 12px; }
+.actions button { width: 100%; }
+.primary { border-color: var(--primary); background: var(--primary); color: #fff; }
+.primary:hover { background: var(--primary-hover); }
+.links { display: flex; justify-content: center; gap: 4px; margin-top: 12px; }
+.links button { min-height: 30px; padding: 4px 8px; border: 0; background: transparent; color: var(--muted); font-size: 11px; }
