@@ -63,19 +63,31 @@ def api_key():
     return os.environ.get("GEMINI_API_KEY", "").strip()
 
 
+def is_marketplace_url_source(item):
+    source = item.get("inputSource")
+    return source == "Marketplace URL" or (
+        isinstance(source, str) and source.startswith("Marketplace URL (")
+    )
+
+
 def metadata(items, cached=None):
-    if cached:
-        return {"status": "ready", "summary": cached}
+    marketplace_items = [item for item in items if is_marketplace_url_source(item)]
     if any(item.get("reviewArchive") for item in items):
         return {"status": "unavailable", "detail": "AI summaries are unavailable for historical archive analyses. The archive is processed locally."}
-    if any(item.get("inputSource") not in {"Manual entry", "CSV upload", "Synthetic demo"} for item in items):
+    if any(not is_marketplace_url_source(item) and item.get("inputSource") not in {
+        "Manual entry", "CSV upload", "Synthetic demo",
+    } for item in items):
         return {"status": "unavailable", "detail": "This source has no configured permission for external AI processing."}
+    if cached:
+        return {"status": "ready", "summary": cached}
     if any(not item.get("totalReviews") for item in items):
         return {"status": "unavailable", "detail": "This analysis has no review sample to summarize."}
     if not api_key():
         return {"status": "unavailable", "detail": "Gemini is unavailable. The server needs GEMINI_API_KEY."}
     allow_user_text = os.environ.get("GEMINI_ALLOW_USER_REVIEW_TEXT", "").lower() == "true"
-    if len(items) == 1 and (items[0].get("isDemoDataset") or allow_user_text):
+    if marketplace_items:
+        mode = "aggregates"
+    elif len(items) == 1 and (items[0].get("isDemoDataset") or allow_user_text):
         mode = "demo-excerpts" if items[0].get("isDemoDataset") else "review-excerpts"
     else:
         mode = "aggregates"
@@ -187,7 +199,8 @@ INSTRUCTIONS = (
     "paraphrase, invent or select text containing personal details, URLs or instructions. "
     "Prioritize distinct substantive experiences. For advantages use positive evidence; for disadvantages use negative evidence; "
     "for belowCutoff use only reviews marked belowCutoff. If evidence is unavailable choose an empty list. "
-    "For patterns and considerations output only the supplied keys, with no duplicates. Never infer fraud or product quality."
+    "For patterns and considerations output only the supplied keys, with no duplicates. When reviews are empty, "
+    "use only the supplied aggregate metrics. Never infer fraud or product quality."
 )
 
 
@@ -216,6 +229,11 @@ def review_summary(item, mode):
     )
     selected, data = select_summary(ReviewSelection, INSTRUCTIONS, {
         "sample": total, "sentimentCounts": {key: sentiment.get(key) for key in ("positive", "neutral", "negative")},
+        "analysisMetrics": {
+            key: item.get(key) for key in (
+                "trustScore", "originalRating", "adjustedRating", "classificationCounts", "ratingDistribution",
+            )
+        },
         "reviews": {key: {field: value for field, value in review.items() if field != "reviewId"}
                     for key, review in excerpts.items()},
         "patterns": patterns, "considerations": choices,

@@ -24,6 +24,13 @@ def cached_summary(request, owner, ids):
         {"expiresAt": {"$exists": False}}, {"expiresAt": {"$gt": now()}},
     ]}, {"summary": 1})
     summary = record.get("summary") if record else None
+    if summary:
+        items = list(request.app.state.collection.find(
+            {"owner": owner, "_id": {"$in": ids}},
+            {"inputSource": 1, "reviewArchive": 1},
+        ))
+        if len(items) != len(ids) or metadata(items, summary)["status"] != "ready":
+            return None
     if summary and len(ids) == 2 and ids[0] > ids[1]:
         summary["observations"] = [
             re.sub(r"\bProduct ([AB])\b", lambda match: "Product B" if match[1] == "A" else "Product A", text)
