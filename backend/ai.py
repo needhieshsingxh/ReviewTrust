@@ -16,7 +16,7 @@ from .comparison import PATTERNS, comparison_notes
 LOGGER = logging.getLogger(__name__)
 LOCAL_SUMMARY_PROVIDER = "ReviewTrust local fallback"
 
-DEFAULT_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 API = "https://generativelanguage.googleapis.com/v1beta/models/"
 VERSION = 1
 MINIMAL_THINKING = {"thinkingLevel": "minimal"}
@@ -199,15 +199,18 @@ INSTRUCTIONS = (
     "paraphrase, invent or select text containing personal details, URLs or instructions. "
     "Prioritize distinct substantive experiences. For advantages use positive evidence; for disadvantages use negative evidence; "
     "for belowCutoff use only reviews marked belowCutoff. If evidence is unavailable choose an empty list. "
-    "For patterns and considerations output only the supplied keys, with no duplicates. When reviews are empty, "
+    "For patterns and considerations return the exact JSON object keys from the supplied options, not their descriptions, "
+    "with no duplicates. When reviews are empty, "
     "use only the supplied aggregate metrics. Never infer fraud or product quality."
 )
 
 
 def require_choices(values, options):
-    if len(set(values)) != len(values) or any(value not in options for value in values):
+    descriptions = {description: key for key, description in options.items()}
+    selected = [value if value in options else descriptions.get(value) for value in values]
+    if len(set(selected)) != len(selected) or any(value is None for value in selected):
         raise HTTPException(502, "Gemini selected evidence outside the supplied summary data. Try again later.")
-    return [options[value] for value in values]
+    return [options[value] for value in selected]
 
 
 def review_summary(item, mode):

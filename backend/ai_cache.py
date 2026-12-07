@@ -24,6 +24,8 @@ def cached_summary(request, owner, ids):
         {"expiresAt": {"$exists": False}}, {"expiresAt": {"$gt": now()}},
     ]}, {"summary": 1})
     summary = record.get("summary") if record else None
+    if summary and summary.get("provider") == LOCAL_SUMMARY_PROVIDER:
+        return None
     if summary:
         items = list(request.app.state.collection.find(
             {"owner": owner, "_id": {"$in": ids}},
@@ -54,6 +56,7 @@ def create_summary(request, owner, items):
     collection = cache(request)
     key = lookup(owner, ids)
     instant = now()
+    collection.delete_one({**key, "summary.provider": LOCAL_SUMMARY_PROVIDER})
     collection.delete_one({**key, "expiresAt": {"$lte": instant}})
     reservation = uuid4().hex
     try:
@@ -74,13 +77,10 @@ def create_summary(request, owner, items):
                      else pair_summary(*sorted(items, key=lambda item: item["id"])))
         if not analyses_exist(request, owner, ids):
             raise HTTPException(404, "At least one analysis was deleted.")
-        fields = {"summary": generated}
-        unset = {"reservation": ""}
         if generated["provider"] == LOCAL_SUMMARY_PROVIDER:
-            fields["expiresAt"] = now() + timedelta(minutes=5)
-        else:
-            unset["expiresAt"] = ""
-        updated = collection.update_one(pending, {"$set": fields, "$unset": unset})
+            return metadata(items, generated)
+        fields = {"summary": generated}
+        updated = collection.update_one(pending, {"$set": fields, "$unset": {"reservation": "", "expiresAt": ""}})
         if not updated.matched_count:
             raise HTTPException(404, "At least one analysis was deleted or the summary request expired.")
         saved = cached_summary(request, owner, ids)

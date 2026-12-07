@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -27,6 +28,18 @@ def standard_selection(**options):
 
 
 class GroundingTests(unittest.TestCase):
+    def test_choice_validation_accepts_only_supplied_keys_or_descriptions(self):
+        options = {"coverage": "Check the sample size.", "screening": "Read flagged reviews carefully."}
+        self.assertEqual(ai.require_choices(["coverage"], options), ["Check the sample size."])
+        self.assertEqual(
+            ai.require_choices(["Read flagged reviews carefully."], options),
+            ["Read flagged reviews carefully."],
+        )
+        for choices in (["invented advice"], ["coverage", "Check the sample size."]):
+            with self.subTest(choices=choices), self.assertRaises(HTTPException) as error:
+                ai.require_choices(choices, options)
+            self.assertEqual(error.exception.status_code, 502)
+
     def test_rejects_invented_quotes_and_wrong_polarity(self):
         analysis = {"totalReviews": 1, "analyzedReviews": [EXCERPT]}
         invalid = standard_selection(advantages=[ai.Quote(reference="R1", excerpt="The product cures hiccups immediately.")])
@@ -180,6 +193,46 @@ class GroundingTests(unittest.TestCase):
 
 @unittest.skipUnless(MONGO, "Set REVIEWTRUST_TEST_MONGO_URI for the summary API tests.")
 class SummaryApiTests(unittest.TestCase):
+    def test_local_fallback_is_not_cached_and_explicit_retry_calls_gemini_again(self):
+        name = "reviewtrust_ai_retry_" + uuid4().hex
+        settings = {"REVIEWTRUST_MONGO_URI": MONGO, "REVIEWTRUST_MONGO_DB": name,
+                    "GEMINI_API_KEY": "test-key", "REVIEWTRUST_PUBLIC_ORIGIN": ORIGIN}
+        fallback = {"provider": ai.LOCAL_SUMMARY_PROVIDER, "model": "Aggregate metrics",
+                    "generatedAt": "2026-12-07", "mode": "aggregates", "considerations": []}
+        generated = {"provider": "Gemini", "model": "test-model", "generatedAt": "2026-12-07",
+                     "mode": "aggregates", "overall": "Generated summary", "considerations": []}
+        with MongoClient(MONGO) as mongo, patch.dict(os.environ, settings):
+            try:
+                with TestClient(app) as client, ensure_test_bundle(app):
+                    _, owner = register(client, "SummaryRetry")
+                    analysis = client.post(MANUAL, headers=owner, json={
+                        "productName": "Retry Product",
+                        "reviews": [{k: EXCERPT[k] for k in ("review_id", "review_text")} | {"rating": 4}],
+                    })
+                    self.assertEqual(analysis.status_code, 201, analysis.text)
+                    summary = f"/api/analyses/{analysis.json()['id']}/ai-summary"
+                    with patch("backend.ai_cache.review_summary", side_effect=[fallback, generated]) as provider:
+                        first = client.post(summary, headers=owner, json={"consent": True})
+                        self.assertEqual(first.status_code, 200, first.text)
+                        self.assertEqual(first.json()["summary"]["provider"], ai.LOCAL_SUMMARY_PROVIDER)
+                        self.assertEqual(mongo[name].ai_summaries.count_documents({}), 0)
+                        owner_id = app.state.collection.find_one({"_id": analysis.json()["id"]})["owner"]
+                        mongo[name].ai_summaries.insert_one({
+                            **ai_cache.lookup(owner_id, [analysis.json()["id"]]),
+                            "analysisIds": [analysis.json()["id"]],
+                            "summary": fallback,
+                            "expiresAt": datetime.now(timezone.utc) + timedelta(minutes=5),
+                        })
+                        second = client.post(summary, headers=owner, json={"consent": True})
+                        self.assertEqual(second.status_code, 200, second.text)
+                        self.assertEqual(second.json()["summary"]["provider"], "Gemini")
+                        self.assertEqual(provider.call_count, 2)
+                        third = client.post(summary, headers=owner, json={"consent": True})
+                        self.assertEqual(third.json()["summary"]["provider"], "Gemini")
+                        self.assertEqual(provider.call_count, 2)
+            finally:
+                mongo.drop_database(name)
+
     def test_ownership_cache_oriented_pair_export_and_deletion(self):
         name = "reviewtrust_ai_" + uuid4().hex
         settings = {"REVIEWTRUST_MONGO_URI": MONGO, "REVIEWTRUST_MONGO_DB": name,
