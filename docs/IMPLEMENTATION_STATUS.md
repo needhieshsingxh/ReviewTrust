@@ -611,7 +611,7 @@ No provider retrievals or credits were used. Production `/extension`, the ZIP, a
 2. No new analysis or provider retrieval was started; readiness and the extension route were checked without credentials. Preserve MongoDB records, fitted models, provider credentials, budgets, and existing marketplace routing.
 3. If rollback is needed, restore the saved pre-release systemd unit and backend image ID `sha256:d5c4d19c100aaee34103de995687bd122de50fe71d7f64af3d7a229ee8693ec7` together, then restore Vercel deployment `dpl_G4Z9xoHMs1AsgC5ucdD81wJqpdeo`. Keep the database, model mounts, and budget counters intact.
 
-## Extension sign-in hotfix v1.0.1 (prepared; not deployed)
+## Extension sign-in hotfix v1.0.1
 
 ### Root cause
 
@@ -631,12 +631,23 @@ No provider retrievals or credits were used. Production `/extension`, the ZIP, a
 | Check | Observed outcome |
 | --- | --- |
 | Browser request headers | Actual Brave extension service-worker GET omitted Origin; POST included the exact extension Origin. Values were reduced to presence/match booleans. |
-| Production safe probe | Dummy session GET returned 403; dummy token-exchange POST returned 401 with Origin accepted. No account login, code issuance, or provider retrieval was performed. |
+| Pre-hotfix production probe | The missing-Origin session GET returned 403, while a dummy token-exchange POST with the extension Origin reached validation. No account login, code issuance, or provider retrieval was performed. |
 | Extension tests | `npm run test:extension`: 16/16 passed, including 401/403 credential handling, persistent diagnostics, token-exchange failure/retry, expired transactions, and PKCE session-storage survival across worker restart. |
 | Backend CORS test | One test passed in the existing local backend image with container networking disabled; exact-origin preflight succeeds and a different extension origin is rejected. |
 | MongoDB auth integration | The focused PKCE/scope/ownership/idempotency test passed against a disposable MongoDB 4.4.29 container bound to loopback and removed after the run. It verifies missing-Origin read access with a valid bearer, rejects wrong-Origin reads, and rejects missing-Origin token exchange/revocation. |
 | Frontend | `npm run typecheck` and `npm run build`: passed. A first concurrent typecheck raced Next.js route-type generation; rerunning after the successful build passed. |
 | Package | v1.0.1 ZIP contains 10 runtime files, only the production host permission, no tests/development files, and is deterministic (SHA-256 `d75299fe3068c5877cb981971ac8c4fb07ec252536f188d860b9102bf7f11bbd`). |
-| Chrome profile | Not verified: the local Chrome 158 command-line profile did not load the unpacked extension. Brave was verified with an isolated extension profile; actual website account approval and shared history still require a user-driven test after the hotfix is deployed. |
+| Chrome profile | Not verified: the local Chrome 158 command-line profile did not load the unpacked extension. Actual Brave website account approval and shared history still require a user-driven test. |
 
-No provider credits were used. This hotfix is local and uncommitted; production remains on v1.0.0 until separately approved coordinated backend/frontend promotion. Existing production data, models, provider credentials, budgets, and marketplace configuration were not changed.
+### Production deployment and verification
+
+| Check | Observed outcome |
+| --- | --- |
+| GitHub CI | Push workflow `47826285142` for `b424e36da6e4eed263fe144f49392281ca201e8b` passed all jobs, including extension packaging, frontend typecheck/build, backend tests, and Compose validation. Existing GitHub Actions emitted a Node.js 20 deprecation warning. |
+| Backend | Promoted first on the existing VM as `reviewtrust-backend:b424e36`, image ID `sha256:6d69c6301e6ca1e72d4d94006c4e5739278680ae4a412f7c290380d079d9f852`. `reviewtrust-api` is active; `/api/health` reports `modelReady=True` and `mongoReady=True`. |
+| Production auth probe | Through `/api/reviewtrust`, session GET without Origin or a bearer returns 401; token POST without Origin returns 403; a dummy token POST with the configured extension Origin passes the Origin guard and returns 400 for its intentionally invalid redirect. No real credentials, codes, verifiers, or provider endpoints were used. |
+| Frontend and ZIP | Vercel production deployment `dpl_GaQUaZM5eeDj1ANSXbkoWp7FnFN6` is READY and aliased to `https://reviewtrust-theta.vercel.app`. `/extension` and `/downloads/reviewtrust-extension-1.0.1.zip` return HTTP 200. The ZIP is `application/zip` and matches the committed artifact SHA-256 `d75299fe3068c5877cb981971ac8c4fb07ec252536f188d860b9102bf7f11bbd`. |
+| Rollback | Immediate v1.0.0 backend target `reviewtrust-backend:d54d597` (image ID `sha256:a9b86a52bbb6be9a5c73ef8b4a8953500a48bec92c643b55332f6e910819b272`) and its systemd unit are saved under `/etc/reviewtrust/rollback-browser-extension-v1.0.0/`. The v1.0.0 Vercel deployment `dpl_7aX9PnLH59B97mDbMwg7PxdHJ2vS` remains READY. |
+| Preserved resources | The API's read-only model/artifact, dataset, and snapshot mounts and existing `/etc/reviewtrust` configuration files remain unchanged. No database, model, marketplace, budget, or provider credential settings were intentionally modified. |
+
+No provider credits were used. Actual Brave sign-in, user account synchronization, and exact saved-dashboard navigation remain pending the user's manual verification; Chrome profile verification is also pending. Production deployment used the existing Azure VM and Vercel project only.
