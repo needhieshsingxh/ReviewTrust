@@ -123,8 +123,12 @@ def require_origin(request: Request):
 
 
 def require_extension_origin(request: Request):
-    if request.headers.get("origin") != request.app.state.auth.extension_origin:
-        raise HTTPException(403, "This request must come from the installed ReviewTrust extension.")
+    origin = request.headers.get("origin")
+    if origin == request.app.state.auth.extension_origin:
+        return
+    if origin is None and request.method in {"GET", "HEAD"}:
+        return
+    raise HTTPException(403, "This request must come from the installed ReviewTrust extension.")
 
 
 def _parse_ip(raw):

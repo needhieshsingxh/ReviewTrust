@@ -64,9 +64,9 @@ jobs:
         run: |
           npm run test:extension
           npm run package:extension
-          sha256sum public/downloads/reviewtrust-extension-1.0.0.zip > /tmp/extension-first.sha256
+          sha256sum public/downloads/reviewtrust-extension-1.0.1.zip > /tmp/extension-first.sha256
           npm run package:extension
-          sha256sum public/downloads/reviewtrust-extension-1.0.0.zip > /tmp/extension-second.sha256
+          sha256sum public/downloads/reviewtrust-extension-1.0.1.zip > /tmp/extension-second.sha256
           cmp /tmp/extension-first.sha256 /tmp/extension-second.sha256
 
       - name: Run TypeScript type check

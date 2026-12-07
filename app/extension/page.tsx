@@ -19,7 +19,7 @@ export default function ExtensionPage() {
       <section className="grid items-center gap-8 rounded-2xl border border-border bg-card p-6 sm:p-10 lg:grid-cols-[1.15fr_.85fr]">
         <div className="space-y-5">
           <div className="inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-xs font-semibold text-muted-foreground">
-            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" /> ReviewTrust Browser Extension · v1.0.0
+            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" /> ReviewTrust Browser Extension · v1.0.1
           </div>
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">ReviewTrust Browser Extension</h1>
           <p className="max-w-2xl text-base leading-7 text-muted-foreground">
@@ -27,7 +27,7 @@ export default function ExtensionPage() {
             to your existing ReviewTrust account.
           </p>
           <div className="flex flex-wrap gap-3">
-            <a href="/downloads/reviewtrust-extension-1.0.0.zip" download
+            <a href="/downloads/reviewtrust-extension-1.0.1.zip" download
               className="inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover">
               <Download className="h-4 w-4" aria-hidden="true" /> Download for Brave / Chrome
             </a>
@@ -36,7 +36,7 @@ export default function ExtensionPage() {
             </Link>
           </div>
           <p className="text-xs text-muted-foreground">
-            Chromium Manifest V3 · Brave and Google Chrome · v1.0.0 · ZIP contains the unpacked extension files.
+            Chromium Manifest V3 · Brave and Google Chrome · v1.0.1 · ZIP contains the unpacked extension files.
           </p>
         </div>
 
@@ -83,7 +83,7 @@ export default function ExtensionPage() {
           <ul className="list-disc space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
             <li><strong className="text-foreground">Active tab:</strong> reads the current tab URL only when you open the popup.</li>
             <li><strong className="text-foreground">Identity:</strong> opens the ReviewTrust website for explicit sign-in approval.</li>
-            <li><strong className="text-foreground">Storage:</strong> keeps the scoped extension session and active job state so progress survives popup closure.</li>
+            <li><strong className="text-foreground">Storage:</strong> keeps the scoped extension session and active job state locally, plus short-lived PKCE retry state in browser session storage.</li>
             <li><strong className="text-foreground">Website host:</strong> connects only to ReviewTrust for authentication, analysis status, and saved results.</li>
           </ul>
           <p className="text-sm leading-6 text-muted-foreground">
@@ -112,7 +112,7 @@ export default function ExtensionPage() {
           <h2 className="text-xl font-bold">Troubleshooting</h2>
           <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
             <li><strong className="text-foreground">Unavailable:</strong> retrieval may be disabled or no authorized provider may be configured. No request is started.</li>
-            <li><strong className="text-foreground">Sign-in did not return:</strong> keep the extension installed and allow the ReviewTrust authorization window to finish.</li>
+            <li><strong className="text-foreground">Sign-in did not return:</strong> keep the extension installed and allow the ReviewTrust authorization window to finish. If interrupted, reopen the popup and retry; authentication errors remain visible with a sanitized stage and HTTP status.</li>
             <li><strong className="text-foreground">Analysis still running:</strong> reopen the popup; its job state is retained and status polling resumes.</li>
             <li><strong className="text-foreground">Backend unavailable:</strong> check the ReviewTrust website and retry later. Do not retry an ambiguous provider attempt until its status is resolved.</li>
           </ul>

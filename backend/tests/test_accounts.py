@@ -44,6 +44,37 @@ class GoogleReturnPathTests(unittest.TestCase):
         )
 
 
+class ExtensionCorsTests(unittest.TestCase):
+    def test_extension_preflight_allows_only_the_configured_origin_and_headers(self):
+        client = TestClient(app)
+        allowed_origin = "chrome-extension://jnidcblgjlgpekhpjgeljhfnifikjagd"
+        response = client.options(
+            "/api/auth/extension/token",
+            headers={
+                "Origin": allowed_origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("access-control-allow-origin"), allowed_origin)
+        self.assertIn("POST", response.headers.get("access-control-allow-methods", ""))
+        allowed_headers = response.headers.get("access-control-allow-headers", "").lower()
+        self.assertIn("authorization", allowed_headers)
+        self.assertIn("content-type", allowed_headers)
+
+        rejected = client.options(
+            "/api/auth/extension/token",
+            headers={
+                "Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertNotEqual(rejected.headers.get("access-control-allow-origin"), "*")
+
+
 @unittest.skipUnless(MONGO_URI, "Set REVIEWTRUST_TEST_MONGO_URI for real MongoDB integration tests.")
 class AccountTests(unittest.TestCase):
     def setUp(self):
@@ -185,6 +216,11 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(code_response.status_code, 201, code_response.text)
         code = code_response.json()["code"]
 
+        missing_origin = self.client.post(
+            "/api/auth/extension/token",
+            json={"code": code, "code_verifier": verifier, "redirect_uri": redirect_uri},
+        )
+        self.assertEqual(missing_origin.status_code, 403)
         wrong_origin = self.client.post(
             "/api/auth/extension/token",
             headers={"Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
@@ -217,6 +253,18 @@ class AccountTests(unittest.TestCase):
             "/api/auth/extension/token", headers=extension_headers,
             json={"code": code, "code_verifier": verifier, "redirect_uri": redirect_uri},
         ).status_code, 401)
+        self.assertEqual(
+            self.client.get("/api/extension/session", headers={"Authorization": f"Bearer {token}"}).json()["user"]["id"],
+            user["id"],
+        )
+        self.assertEqual(
+            self.client.get(
+                "/api/extension/session",
+                headers={"Authorization": f"Bearer {token}",
+                         "Origin": "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+            ).status_code,
+            403,
+        )
         self.assertEqual(self.client.get("/api/extension/session", headers=session_headers).json()["user"]["id"], user["id"])
         extension_analysis_response = self.client.get(
             f"/api/extension/analyses/{own_analysis}", headers=session_headers,
@@ -278,6 +326,13 @@ class AccountTests(unittest.TestCase):
 
         self.db.extension_sessions.update_one(
             {"_id": digest(token)}, {"$set": {"expiresAt": now() - timedelta(seconds=1)}},
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/auth/extension/revoke",
+                headers={"Authorization": f"Bearer {token}"},
+            ).status_code,
+            403,
         )
         self.assertEqual(self.client.get("/api/extension/session", headers=session_headers).status_code, 401)
         revoked = self.client.post("/api/auth/extension/revoke", headers=session_headers)

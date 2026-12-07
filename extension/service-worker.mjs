@@ -4,6 +4,9 @@ const PRODUCTION_ORIGIN = "https://reviewtrust-theta.vercel.app";
 const SESSION_KEY = "reviewtrustExtensionSession";
 const JOB_KEY = "reviewtrustActiveAnalysis";
 const RESULT_KEY = "reviewtrustLatestAnalysis";
+const AUTH_ERROR_KEY = "reviewtrustAuthError";
+const AUTH_TRANSACTION_KEY = "reviewtrustAuthTransaction";
+const AUTH_TRANSACTION_TTL_MS = 2 * 60 * 1000;
 
 async function siteOrigin() {
   const configured = await localStorageValue("reviewtrustSiteOrigin");
@@ -44,50 +47,147 @@ async function storedSession() {
   const values = await chrome.storage.local.get(SESSION_KEY);
   const session = values[SESSION_KEY];
   if (!session?.accessToken || session.expiresAt <= Date.now()) {
-    if (session) await chrome.storage.local.remove(SESSION_KEY);
+    if (session) {
+      await chrome.storage.local.remove(SESSION_KEY);
+      await saveAuthError("session_expired");
+    }
     return null;
   }
   return session;
 }
 
-async function authorize() {
-  const verifierBytes = crypto.getRandomValues(new Uint8Array(32));
-  const verifier = base64Url(verifierBytes);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  const challenge = base64Url(new Uint8Array(digest));
-  const state = base64Url(crypto.getRandomValues(new Uint8Array(32)));
-  const redirectUri = chrome.identity.getRedirectURL();
-  const url = new URL("/extension/authorize", await siteOrigin());
-  url.searchParams.set("code_challenge", challenge);
-  url.searchParams.set("state", state);
-  url.searchParams.set("redirect_uri", redirectUri);
-
-  const callback = await chrome.identity.launchWebAuthFlow({ url: url.href, interactive: true });
-  if (!callback) throw new Error("ReviewTrust sign-in was cancelled.");
-  const result = new URL(callback);
-  if (result.origin !== new URL(redirectUri).origin || result.pathname !== new URL(redirectUri).pathname) {
-    throw new Error("The ReviewTrust sign-in response was not for this extension.");
-  }
-  if (result.searchParams.get("state") !== state) throw new Error("ReviewTrust sign-in state did not match.");
-  if (result.searchParams.has("error")) throw new Error("ReviewTrust sign-in was not approved.");
-  const code = result.searchParams.get("code");
-  if (!/^[a-f0-9]{64}$/.test(code || "")) throw new Error("The ReviewTrust sign-in response was incomplete.");
-  const tokenResult = await request("auth/extension/token", {
-    method: "POST",
-    body: { code, code_verifier: verifier, redirect_uri: redirectUri },
-  });
-  if (!/^[a-f0-9]{64}$/.test(tokenResult.access_token || "")
-      || !Number.isInteger(tokenResult.expires_in)
-      || tokenResult.expires_in <= 0
-      || tokenResult.expires_in > 8 * 60 * 60) {
-    throw new Error("ReviewTrust returned an invalid extension session.");
-  }
-  const session = {
-    accessToken: tokenResult.access_token,
-    expiresAt: Date.now() + tokenResult.expires_in * 1000,
+function authFailureMessage(stage, status, error) {
+  const stages = {
+    authorization_window: "the ReviewTrust approval window",
+    callback_validation: "the sign-in response",
+    token_exchange: "the secure token exchange",
+    session_validation: "extension session validation",
+    session_expired: "your extension session",
+    transaction_expired: "the sign-in approval",
   };
-  await chrome.storage.local.set({ [SESSION_KEY]: session });
-  return session;
+  const stageLabel = stages[stage] || "ReviewTrust sign-in";
+  if (stage === "session_validation" && status === 403) {
+    return "ReviewTrust denied extension session validation (HTTP 403). Your session was retained. Check the installed extension and retry; the request may have been rejected by origin or permission policy.";
+  }
+  if (stage === "session_validation" && status === 401) {
+    return "Your ReviewTrust extension session is invalid or expired (HTTP 401). Sign in again.";
+  }
+  if (stage === "session_expired") {
+    return "Your ReviewTrust extension session expired. Sign in again.";
+  }
+  if (stage === "transaction_expired") {
+    return "ReviewTrust sign-in took too long before the extension session was saved. Start sign-in again.";
+  }
+  if (stage === "callback_validation") {
+    if (error?.message === "ReviewTrust sign-in state did not match.") {
+      return "ReviewTrust sign-in state did not match. Restart sign-in; no extension session was saved.";
+    }
+    if (error?.message === "ReviewTrust sign-in was not approved.") {
+      return "ReviewTrust account access was not approved. Restart sign-in when you are ready.";
+    }
+    return "The sign-in response did not pass security validation. Restart sign-in; no extension session was saved.";
+  }
+  if (status === 403) {
+    return `ReviewTrust denied ${stageLabel} (HTTP 403). No unverified session was saved. Confirm the official extension is installed, then retry.`;
+  }
+  if (status === 401) {
+    return `ReviewTrust rejected ${stageLabel} (HTTP 401). Restart sign-in and approve access again.`;
+  }
+  if (status) return `ReviewTrust sign-in failed during ${stageLabel} (HTTP ${status}). Please retry.`;
+  return `ReviewTrust sign-in could not complete ${stageLabel}. Check your connection and retry.`;
+}
+
+async function saveAuthError(stage, error = null) {
+  const status = Number.isInteger(error?.status) ? error.status : null;
+  const diagnostic = {
+    stage,
+    status,
+    occurredAt: Date.now(),
+    message: authFailureMessage(stage, status, error),
+  };
+  await chrome.storage.local.set({ [AUTH_ERROR_KEY]: diagnostic });
+  return diagnostic;
+}
+
+async function authTransaction() {
+  const values = await chrome.storage.session.get(AUTH_TRANSACTION_KEY);
+  const transaction = values[AUTH_TRANSACTION_KEY];
+  if (!transaction) return null;
+  const redirectUri = chrome.identity.getRedirectURL();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(transaction.verifier || "")
+      || !/^[A-Za-z0-9_-]{43}$/.test(transaction.state || "")
+      || transaction.redirectUri !== redirectUri
+      || !Number.isInteger(transaction.createdAt)
+      || Date.now() - transaction.createdAt >= AUTH_TRANSACTION_TTL_MS) {
+    await chrome.storage.session.remove(AUTH_TRANSACTION_KEY);
+    if (transaction && Date.now() - transaction.createdAt >= AUTH_TRANSACTION_TTL_MS) {
+      await saveAuthError("transaction_expired");
+    }
+    return null;
+  }
+  return transaction;
+}
+
+async function authorize() {
+  let stage = "authorization_window";
+  let transaction = await authTransaction();
+  if (!transaction) {
+    const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    transaction = {
+      verifier,
+      state: base64Url(crypto.getRandomValues(new Uint8Array(32))),
+      redirectUri: chrome.identity.getRedirectURL(),
+      createdAt: Date.now(),
+    };
+    await chrome.storage.session.set({ [AUTH_TRANSACTION_KEY]: transaction });
+  }
+  await chrome.storage.local.remove(AUTH_ERROR_KEY);
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(transaction.verifier));
+    const challenge = base64Url(new Uint8Array(digest));
+    const url = new URL("/extension/authorize", await siteOrigin());
+    url.searchParams.set("code_challenge", challenge);
+    url.searchParams.set("state", transaction.state);
+    url.searchParams.set("redirect_uri", transaction.redirectUri);
+
+    const callback = await chrome.identity.launchWebAuthFlow({ url: url.href, interactive: true });
+    if (!callback) throw new Error("ReviewTrust sign-in was cancelled.");
+    stage = "callback_validation";
+    const result = new URL(callback);
+    if (result.origin !== new URL(transaction.redirectUri).origin
+        || result.pathname !== new URL(transaction.redirectUri).pathname) {
+      throw new Error("The ReviewTrust sign-in response was not for this extension.");
+    }
+    if (result.searchParams.get("state") !== transaction.state) {
+      throw new Error("ReviewTrust sign-in state did not match.");
+    }
+    if (result.searchParams.has("error")) throw new Error("ReviewTrust sign-in was not approved.");
+    const code = result.searchParams.get("code");
+    if (!/^[a-f0-9]{64}$/.test(code || "")) throw new Error("The ReviewTrust sign-in response was incomplete.");
+
+    stage = "token_exchange";
+    const tokenResult = await request("auth/extension/token", {
+      method: "POST",
+      body: { code, code_verifier: transaction.verifier, redirect_uri: transaction.redirectUri },
+    });
+    if (!/^[a-f0-9]{64}$/.test(tokenResult.access_token || "")
+        || !Number.isInteger(tokenResult.expires_in)
+        || tokenResult.expires_in <= 0
+        || tokenResult.expires_in > 8 * 60 * 60) {
+      throw new Error("ReviewTrust returned an invalid extension session.");
+    }
+    const session = {
+      accessToken: tokenResult.access_token,
+      expiresAt: Date.now() + tokenResult.expires_in * 1000,
+    };
+    await chrome.storage.local.set({ [SESSION_KEY]: session });
+    await chrome.storage.session.remove(AUTH_TRANSACTION_KEY);
+    return session;
+  } catch (error) {
+    if (stage === "callback_validation") await chrome.storage.session.remove(AUTH_TRANSACTION_KEY);
+    const diagnostic = await saveAuthError(stage, error);
+    throw new Error(diagnostic.message);
+  }
 }
 
 function base64Url(bytes) {
@@ -107,13 +207,19 @@ async function currentContext({ checkAvailability = true } = {}) {
   const session = await storedSession();
   let user = null;
   let availability = null;
-  let authError = null;
+  const savedError = await localStorageValue(AUTH_ERROR_KEY);
+  let authError = savedError?.message || null;
   if (session) {
     try {
       ({ user } = await request("extension/session", { token: session.accessToken }));
+      if (user) {
+        authError = null;
+        await chrome.storage.local.remove(AUTH_ERROR_KEY);
+        await chrome.storage.session.remove(AUTH_TRANSACTION_KEY);
+      }
     } catch (error) {
-      authError = error.message;
-      if (error.status === 401 || error.status === 403) await chrome.storage.local.remove(SESSION_KEY);
+      authError = (await saveAuthError("session_validation", error)).message;
+      if (error.status === 401) await chrome.storage.local.remove(SESSION_KEY);
       user = null;
     }
     if (checkAvailability && user && product.supportedHost && product.validProductPath) {
@@ -125,6 +231,14 @@ async function currentContext({ checkAvailability = true } = {}) {
       } catch (error) {
         availability = { available: false, detail: error.message };
       }
+    }
+  } else {
+    const transaction = await authTransaction();
+    if (transaction && !authError) {
+      authError = "Sign-in has not finished in the extension yet. Complete the ReviewTrust approval window, or click Sign in to resume.";
+    }
+    if (!transaction && !authError) {
+      authError = (await localStorageValue(AUTH_ERROR_KEY))?.message || null;
     }
   }
 
@@ -255,7 +369,8 @@ async function logout() {
       logoutWarning = `Signed out on this device, but server revocation could not be confirmed: ${error.message}`;
     }
   }
-  await chrome.storage.local.remove([SESSION_KEY, JOB_KEY, RESULT_KEY]);
+  await chrome.storage.local.remove([SESSION_KEY, JOB_KEY, RESULT_KEY, AUTH_ERROR_KEY]);
+  await chrome.storage.session.remove(AUTH_TRANSACTION_KEY);
   return { ...(await currentContext()), logoutWarning };
 }
 

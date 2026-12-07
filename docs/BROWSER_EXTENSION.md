@@ -2,7 +2,7 @@
 
 ## Release contents
 
-The browser extension is a Manifest V3 Chromium extension for Brave and Google Chrome. Source lives in `extension/`; the `/extension` website page links to the reproducibly generated archive at `public/downloads/reviewtrust-extension-1.0.0.zip`.
+The browser extension is a Manifest V3 Chromium extension for Brave and Google Chrome. Source lives in `extension/`; the `/extension` website page links to the reproducibly generated v1.0.1 archive at `public/downloads/reviewtrust-extension-1.0.1.zip`.
 
 The extension detects products on Amazon India, Flipkart, AliExpress, Walmart, Target, Wayfair, Meesho and Nykaa. Detection is not a promise of retrieval: the extension checks the authenticated backend's current provider configuration before enabling analysis. Meesho and Nykaa are detected but live retrieval is disabled for them in production. It does not retrieve reviews automatically and does not scrape marketplace pages.
 
@@ -21,7 +21,11 @@ The popup's **View Full Dashboard** action opens `/dashboard?analysis=<saved-id>
 
 The extension uses Chromium Identity to open `/extension/authorize`. After a signed-in user explicitly approves, the website issues a single-use two-minute authorization code bound to a PKCE SHA-256 challenge and the exact extension redirect URI. Existing Google sign-in safely returns to the pending authorization page before approval. The extension exchanges that code for a scoped credential that expires after eight hours. MongoDB stores only a hash of the extension credential; the website session remains an HTTP-only cookie and is never read by the extension.
 
-`REVIEWTRUST_EXTENSION_ID` must match the stable public key in `extension/manifest.json`. Extension bearer credentials are accepted only on extension-scoped endpoints and are bound to `chrome-extension://<id>` Origin. Read and analyze permissions are separate scopes. The extension does not receive provider API keys, database credentials, or other backend secrets. Signing out revokes the extension session.
+The short-lived PKCE verifier and state needed to retry an interrupted flow are held only in Chromium's session storage, which survives service-worker restarts but is cleared when the browser session ends. Authentication errors retain only a safe stage, HTTP status, timestamp, and user-facing message. A rejected `403` does not delete a potentially valid session; only a confirmed `401` clears it. Backend Origin validation remains exact.
+
+`REVIEWTRUST_EXTENSION_ID` must match the stable public key in `extension/manifest.json`. Extension bearer credentials are accepted only on extension-scoped endpoints. Mutations require the exact `chrome-extension://<id>` Origin; read-only requests require a valid scoped bearer token and reject any present mismatched Origin. Read and analyze permissions are separate scopes. The extension does not receive provider API keys, database credentials, or other backend secrets. Signing out revokes the extension session.
+
+Chromium extension service workers omit the `Origin` header on `GET` requests. The backend accepts a missing Origin only for read-only extension `GET`/`HEAD` requests after validating the scoped bearer token; any supplied Origin must still match exactly. Token exchange, revocation, and other mutations continue to require the exact extension Origin.
 
 The extension stores its scoped credential and active request ID in Chromium's extension-local storage. Job state remains available after the popup closes. A lost submission response is retried using the same idempotency key; ambiguous provider attempts are not silently replaced with a new billable attempt.
 
@@ -31,7 +35,7 @@ The manifest requests only:
 
 - `activeTab`: inspect the URL of the active tab when the user opens the popup.
 - `identity`: complete the website-mediated sign-in approval.
-- `storage`: retain the extension credential, theme choice and active analysis state.
+- `storage`: retain the extension credential, theme choice, active analysis state, and short-lived PKCE retry state in session-only storage.
 - ReviewTrust website host access: make authenticated availability, analysis and status requests.
 - Loopback host access: local development only.
 

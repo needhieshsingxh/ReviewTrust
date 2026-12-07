@@ -4,9 +4,12 @@ import test from "node:test";
 const sessionKey = "reviewtrustExtensionSession";
 const jobKey = "reviewtrustActiveAnalysis";
 const latestKey = "reviewtrustLatestAnalysis";
+const authErrorKey = "reviewtrustAuthError";
+const authTransactionKey = "reviewtrustAuthTransaction";
 const origin = "https://reviewtrust-theta.vercel.app";
 const redirect = "https://jnidcblgjlgpekhpjgeljhfnifikjagd.chromiumapp.org/";
 const storage = {};
+const sessionStorage = {};
 const createdTabs = [];
 const calls = [];
 let currentTab = { url: "https://www.amazon.in/dp/B08N5WRWNW" };
@@ -17,6 +20,10 @@ let availability = { available: true, marketplace: "Amazon", productUrl: "https:
 let authCallbackMode = "valid";
 let sessionUserId = "account-1";
 let revokeFailure = false;
+let sessionResponseStatus = 200;
+let tokenResponseStatus = 200;
+let failNextAuthFlow = false;
+const authFlowUrls = [];
 
 function storageGet(keys) {
   if (typeof keys === "string") return { [keys]: storage[keys] };
@@ -38,6 +45,17 @@ globalThis.chrome = {
         for (const key of Array.isArray(keys) ? keys : [keys]) delete storage[key];
       },
     },
+    session: {
+      get: async (keys) => {
+        if (typeof keys === "string") return { [keys]: sessionStorage[keys] };
+        if (Array.isArray(keys)) return Object.fromEntries(keys.map((key) => [key, sessionStorage[key]]));
+        return { ...sessionStorage };
+      },
+      set: async (values) => Object.assign(sessionStorage, values),
+      remove: async (keys) => {
+        for (const key of Array.isArray(keys) ? keys : [keys]) delete sessionStorage[key];
+      },
+    },
   },
   tabs: {
     query: async () => [currentTab],
@@ -46,6 +64,11 @@ globalThis.chrome = {
   identity: {
     getRedirectURL: () => redirect,
     launchWebAuthFlow: async ({ url }) => {
+      authFlowUrls.push(url);
+      if (failNextAuthFlow) {
+        failNextAuthFlow = false;
+        throw new Error("Injected browser interruption.");
+      }
       const state = new URL(url).searchParams.get("state");
       const callback = new URL(redirect);
       callback.searchParams.set("code", "a".repeat(64));
@@ -61,6 +84,9 @@ globalThis.fetch = async (url, options = {}) => {
   assert.equal(target.origin, origin);
   assert.equal(options.credentials, "omit");
   if (target.pathname.endsWith("/auth/extension/token")) {
+    if (tokenResponseStatus !== 200) {
+      return Response.json({ detail: "Extension origin validation failed." }, { status: tokenResponseStatus });
+    }
     return Response.json({ access_token: "e".repeat(64), expires_in: 3600 });
   }
   if (target.pathname.endsWith("/auth/extension/revoke")) {
@@ -69,6 +95,9 @@ globalThis.fetch = async (url, options = {}) => {
       : new Response(null, { status: 204 });
   }
   if (target.pathname.endsWith("/extension/session")) {
+    if (sessionResponseStatus !== 200) {
+      return Response.json({ detail: "Extension origin validation failed." }, { status: sessionResponseStatus });
+    }
     return Response.json({ user: { id: sessionUserId, name: "Fixture User", email: "fixture@example.test" } });
   }
   if (target.pathname.endsWith("/extension/availability")) return Response.json(availability);
@@ -184,4 +213,116 @@ test("expired extension credentials are removed before any authenticated request
   assert.equal(state.value.user, null);
   assert.equal(storage[sessionKey], undefined);
   assert.equal(calls.slice(before).some((call) => call.path.endsWith("/extension/session")), false);
+});
+
+test("a session-validation 403 preserves credentials and its sanitized diagnostic across popup reopen", async () => {
+  storage[sessionKey] = { accessToken: "e".repeat(64), expiresAt: Date.now() + 60_000 };
+  sessionResponseStatus = 403;
+  const first = await message("GET_STATE");
+  assert.equal(first.ok, true, first.error);
+  assert.equal(first.value.user, null);
+  assert.equal(storage[sessionKey].accessToken, "e".repeat(64));
+  assert.equal(first.value.authError, storage[authErrorKey].message);
+  assert.match(first.value.authError, /HTTP 403/i);
+  assert.equal(storage[authErrorKey].stage, "session_validation");
+  assert.equal(storage[authErrorKey].status, 403);
+  assert.equal(JSON.stringify(storage[authErrorKey]).includes("e".repeat(64)), false);
+
+  const reopened = await message("GET_STATE");
+  assert.equal(reopened.value.authError, first.value.authError);
+  assert.equal(storage[sessionKey].accessToken, "e".repeat(64));
+
+  sessionResponseStatus = 200;
+  const recovered = await message("GET_STATE");
+  assert.equal(recovered.value.user.id, "account-1");
+  assert.equal(storage[authErrorKey], undefined);
+});
+
+test("a session-validation 401 clears the invalid credential but retains an actionable error", async () => {
+  storage[sessionKey] = { accessToken: "e".repeat(64), expiresAt: Date.now() + 60_000 };
+  sessionResponseStatus = 401;
+  const state = await message("GET_STATE");
+  assert.equal(state.ok, true, state.error);
+  assert.equal(state.value.user, null);
+  assert.equal(storage[sessionKey], undefined);
+  assert.match(state.value.authError, /invalid or expired.*HTTP 401/i);
+  assert.equal(storage[authErrorKey].stage, "session_validation");
+  sessionResponseStatus = 200;
+});
+
+test("a token-exchange 403 stays visible after reopening and can be retried after worker restart", async () => {
+  await chrome.storage.local.remove([sessionKey, authErrorKey]);
+  await chrome.storage.session.remove(authTransactionKey);
+  authFlowUrls.length = 0;
+  tokenResponseStatus = 403;
+  const failed = await message("SIGN_IN");
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /HTTP 403/i);
+  assert.equal(storage[sessionKey], undefined);
+  assert.equal(storage[authErrorKey].stage, "token_exchange");
+  assert.equal(storage[authErrorKey].status, 403);
+
+  const reopened = await message("GET_STATE");
+  assert.equal(reopened.value.authError, storage[authErrorKey].message);
+
+  tokenResponseStatus = 200;
+  await import(`../service-worker.mjs?token-retry=${Date.now()}`);
+  const retried = await message("SIGN_IN");
+  assert.equal(retried.ok, true, retried.error);
+  assert.equal(retried.value.user.id, "account-1");
+  assert.equal(authFlowUrls.length, 2);
+  const firstUrl = new URL(authFlowUrls[0]);
+  const retryUrl = new URL(authFlowUrls[1]);
+  assert.equal(retryUrl.searchParams.get("state"), firstUrl.searchParams.get("state"));
+  assert.equal(retryUrl.searchParams.get("code_challenge"), firstUrl.searchParams.get("code_challenge"));
+  assert.equal(sessionStorage[authTransactionKey], undefined);
+  assert.equal(storage[authErrorKey], undefined);
+});
+
+test("an expired interrupted PKCE transaction leaves a persistent retry message", async () => {
+  await chrome.storage.local.remove([sessionKey, authErrorKey]);
+  await chrome.storage.session.set({
+    [authTransactionKey]: {
+      verifier: "v".repeat(43),
+      state: "s".repeat(43),
+      redirectUri: redirect,
+      createdAt: Date.now() - 3 * 60 * 1000,
+    },
+  });
+  const state = await message("GET_STATE");
+  assert.equal(state.ok, true, state.error);
+  assert.match(state.value.authError, /took too long.*Start sign-in again/i);
+  assert.equal(storage[authErrorKey].stage, "transaction_expired");
+  assert.equal(sessionStorage[authTransactionKey], undefined);
+});
+
+test("PKCE retry reuses session-only transaction state after a service-worker restart", async () => {
+  await chrome.storage.local.remove([sessionKey, authErrorKey]);
+  await chrome.storage.session.remove(authTransactionKey);
+  authFlowUrls.length = 0;
+  failNextAuthFlow = true;
+  const interrupted = await message("SIGN_IN");
+  assert.equal(interrupted.ok, false);
+  assert.match(interrupted.error, /could not complete the ReviewTrust approval window/i);
+  const firstTransaction = sessionStorage[authTransactionKey];
+  assert.ok(firstTransaction);
+  assert.equal(firstTransaction.verifier.length, 43);
+  assert.equal(firstTransaction.state.length, 43);
+  assert.equal(storage[authTransactionKey], undefined);
+
+  await chrome.storage.local.remove(authErrorKey);
+  const reopened = await message("GET_STATE");
+  assert.match(reopened.value.authError, /Sign-in has not finished/i);
+
+  await import(`../service-worker.mjs?worker-restart=${Date.now()}`);
+  const resumed = await message("SIGN_IN");
+  assert.equal(resumed.ok, true, resumed.error);
+  assert.equal(resumed.value.user.id, "account-1");
+  assert.equal(authFlowUrls.length, 2);
+  const firstUrl = new URL(authFlowUrls[0]);
+  const resumedUrl = new URL(authFlowUrls[1]);
+  assert.equal(resumedUrl.searchParams.get("state"), firstUrl.searchParams.get("state"));
+  assert.equal(resumedUrl.searchParams.get("code_challenge"), firstUrl.searchParams.get("code_challenge"));
+  assert.equal(sessionStorage[authTransactionKey], undefined);
+  assert.equal(storage[authErrorKey], undefined);
 });

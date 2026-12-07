@@ -166,7 +166,6 @@ async function runAction(type, payload) {
   } catch (error) {
     setStatus(error.message);
     button.disabled = false;
-    void refresh();
   }
 }
 
