@@ -12,13 +12,18 @@ import {
   Link2,
   Plus,
   Trash2,
-  AlertCircle,
   CheckCircle2,
   Sparkles,
   ArrowRight,
   Info,
   LoaderCircle,
 } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
+import { Alert } from "@/components/ui/Alert";
+import { FieldLabel, Input, Select, Textarea } from "@/components/ui/Input";
+import { buttonStyles } from "@/components/ui/Button";
+import { cn } from "@/lib/cn";
 
 interface Marketplace {
   site: string;
@@ -56,6 +61,7 @@ function AnalyzeContent() {
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvError, setCsvError] = useState<string | null>(null);
   const [isDemoCsv, setIsDemoCsv] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [productUrl, setProductUrl] = useState("");
   const [marketplaces, setMarketplaces] = useState<Marketplace[] | null>();
   const [formError, setFormError] = useState<string | null>(null);
@@ -69,24 +75,35 @@ function AnalyzeContent() {
     const controller = new AbortController();
     void request("analyze/url/sources", { signal: controller.signal }, false)
       .then((response) => response.json())
-      .then((result) => { if (!controller.signal.aborted) setMarketplaces(result.marketplaces); })
-      .catch(() => { if (!controller.signal.aborted) setMarketplaces(null); });
+      .then((result) => {
+        if (!controller.signal.aborted) setMarketplaces(result.marketplaces);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMarketplaces(null);
+      });
     return () => controller.abort();
   }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     if (activeTab !== "url") {
       void request("translation/status", { signal: controller.signal })
         .then((response) => response.json())
-        .then((result) => { if (!controller.signal.aborted) setExternalAvailable(result.externalTranslationAvailable === true); })
-        .catch(() => { if (!controller.signal.aborted) setExternalAvailable(false); });
+        .then((result) => {
+          if (!controller.signal.aborted) setExternalAvailable(result.externalTranslationAvailable === true);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setExternalAvailable(false);
+        });
     }
     return () => controller.abort();
   }, [activeTab]);
+
   useEffect(() => setAllowExternalTranslation(false), [activeTab, csvFile, manualReviews]);
 
   const hostname = URL.canParse(productUrl.trim())
-    ? new URL(productUrl.trim()).hostname.replace(/^www\./, "").replace(/^m\.aliexpress\.com$/, "aliexpress.com") : "";
+    ? new URL(productUrl.trim()).hostname.replace(/^www\./, "").replace(/^m\.aliexpress\.com$/, "aliexpress.com")
+    : "";
   const detectedMarketplace = marketplaces?.find((item) => item.site === hostname || item.shortHosts.includes(hostname));
   const marketplace = detectedMarketplace ?? marketplaceLabels.find((item) => item.site === hostname);
 
@@ -121,9 +138,9 @@ function AnalyzeContent() {
     setManualReviews((rows) => [...rows, row]);
   };
 
-  const handleUpdateManualRow = <K extends keyof Review,>(index: number, field: K, value: Review[K]) => {
+  const handleUpdateManualRow = <K extends keyof Review>(index: number, field: K, value: Review[K]) => {
     setIsDemoLoadedInManual(false);
-    setManualReviews((rows) => rows.map((row, rowIndex) => rowIndex === index ? { ...row, [field]: value } : row));
+    setManualReviews((rows) => rows.map((row, rowIndex) => (rowIndex === index ? { ...row, [field]: value } : row)));
   };
 
   const handleRemoveManualRow = (index: number) => {
@@ -175,292 +192,421 @@ function AnalyzeContent() {
     setIsLiveRequest(input.kind === "live-url");
     startAnalysis(input);
   };
-  const translationConsent = externalAvailable && <label className="flex items-start gap-2 rounded-md border border-border p-3 text-sm">
-    <input type="checkbox" disabled={working} className="mt-0.5" checked={allowExternalTranslation}
-      onChange={(event) => setAllowExternalTranslation(event.target.checked)} />
-    I authorize Gemini to translate these reviews if local translation is unavailable. The text contains no private or sensitive information and I have permission to share it.
-  </label>;
+
+  const translationConsent = externalAvailable && (
+    <label className="flex items-start gap-2.5 rounded-lg border border-border bg-elevated/40 p-3.5 text-xs leading-relaxed text-foreground">
+      <input
+        type="checkbox"
+        disabled={working}
+        className="mt-0.5 h-4 w-4 rounded border-border accent-accent"
+        checked={allowExternalTranslation}
+        onChange={(event) => setAllowExternalTranslation(event.target.checked)}
+      />
+      <span>
+        I authorize Gemini to translate these reviews if local translation is unavailable. The text contains no private or sensitive information and I have permission to share it.
+      </span>
+    </label>
+  );
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      {/* Page Header */}
-      <div className="mb-8">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
+      {/* Header */}
+      <header className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           Analyze Product Reviews
         </h1>
-        <p className="text-xs sm:text-sm text-muted-foreground mt-1.5">
-          Paste a product link, enter reviews, or upload a CSV to analyze a review sample.
+        <p className="text-sm text-muted-foreground">
+          Paste a product link, enter reviews directly, or upload a CSV to run screening analysis.
         </p>
-      </div>
+      </header>
 
-      {/* Segmented Tab Navigation */}
-      <div className="flex flex-wrap border-b border-border mb-6">
+      {/* Segmented input selector */}
+      <div
+        role="group"
+        aria-label="Analysis input method"
+        className="inline-flex w-full flex-wrap gap-1 rounded-xl border border-border bg-surface p-1 sm:w-auto"
+      >
         <button
-          type="button" aria-pressed={activeTab === "url"}
+          type="button"
+          aria-pressed={activeTab === "url"}
           onClick={() => {
             setActiveTab("url");
             setFormError(null);
           }}
-          className={`flex items-center gap-2 px-3 py-3 text-sm sm:px-5 font-medium border-b-2 transition-colors ${
+          className={cn(
+            "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-ui sm:flex-initial sm:text-sm",
             activeTab === "url"
-              ? "border-primary text-primary font-semibold"
-              : "border-transparent text-muted-foreground hover:text-foreground"
-          }`}
+              ? "bg-elevated text-foreground font-semibold"
+              : "text-muted-foreground hover:text-foreground",
+          )}
         >
-          <Link2 className="w-4 h-4" />
-          Product URL
-
+          <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Product URL</span>
         </button>
 
         <button
-          type="button" aria-pressed={activeTab === "manual"}
+          type="button"
+          aria-pressed={activeTab === "manual"}
           onClick={() => {
             setActiveTab("manual");
             setFormError(null);
           }}
-          className={`flex items-center gap-2 px-3 py-3 text-sm sm:px-5 font-medium border-b-2 transition-colors ${
+          className={cn(
+            "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-ui sm:flex-initial sm:text-sm",
             activeTab === "manual"
-              ? "border-primary text-primary font-semibold"
-              : "border-transparent text-muted-foreground hover:text-foreground"
-          }`}
+              ? "bg-elevated text-foreground font-semibold"
+              : "text-muted-foreground hover:text-foreground",
+          )}
         >
-          <FileText className="w-4 h-4" />
-          Manual Reviews
-          <span className="ml-1 text-[11px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+          <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Manual Reviews</span>
+          <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground border border-border">
             {manualReviews.length}
           </span>
         </button>
 
         <button
-          type="button" aria-pressed={activeTab === "csv"}
+          type="button"
+          aria-pressed={activeTab === "csv"}
           onClick={() => {
             setActiveTab("csv");
             setFormError(null);
           }}
-          className={`flex items-center gap-2 px-3 py-3 text-sm sm:px-5 font-medium border-b-2 transition-colors ${
+          className={cn(
+            "inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-ui sm:flex-initial sm:text-sm",
             activeTab === "csv"
-              ? "border-primary text-primary font-semibold"
-              : "border-transparent text-muted-foreground hover:text-foreground"
-          }`}
+              ? "bg-elevated text-foreground font-semibold"
+              : "text-muted-foreground hover:text-foreground",
+          )}
         >
-          <UploadCloud className="w-4 h-4" />
-          CSV Upload
-
+          <UploadCloud className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>CSV Upload</span>
         </button>
-
       </div>
 
-      {/* Global Error Notice */}
-      {working && <p role="status" className="mb-5 flex items-center gap-2 rounded-md border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">
-        <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
-        {retrievalProgress ? retrievalMessage(retrievalProgress) : isLiveRequest ? "Looking up the product link." : "Preparing the review input."}
-      </p>}
-      {formError && (
-        <div role="alert" className="mb-6 p-4 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex flex-wrap items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{formError}</span>
-
+      {/* Live submission progress and errors */}
+      {working && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-lg border border-accent/30 bg-primary-soft px-4 py-3 text-sm text-foreground"
+        >
+          <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-accent motion-reduce:animate-none" aria-hidden="true" />
+          <span>
+            {retrievalProgress
+              ? retrievalMessage(retrievalProgress)
+              : isLiveRequest
+                ? "Looking up the product link."
+                : "Preparing the review input."}
+          </span>
         </div>
       )}
 
-      {/* TAB 1: MANUAL REVIEWS */}
-      {activeTab === "manual" && (
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-muted/40 border border-border rounded-lg">
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-semibold text-foreground">Manual Review Input</h3>
-                {isDemoLoadedInManual && (
-                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                    Bundled Demo Dataset Active (169 Reviews)
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {isDemoLoadedInManual ? "Clear the synthetic demo to enter your own reviews." : "Paste review text and add ratings and any available metadata."}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleLoadDemoIntoManual}
-                className="px-3 py-1.5 rounded-md border border-border bg-card text-foreground hover:bg-muted text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-primary" />
-                Load Demo Reviews
-              </button>
-              <button
-                type="button"
-                onClick={handleClearManual}
-                className="px-3 py-1.5 rounded-md border border-border bg-card text-muted-foreground hover:text-foreground hover:bg-muted text-xs font-medium transition-colors"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
+      {formError && <Alert tone="negative">{formError}</Alert>}
 
-          <div className="space-y-4 max-h-[620px] overflow-y-auto pr-1">
+      {/* URL INPUT TAB */}
+      {activeTab === "url" && (
+        <Card>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              launch({ kind: "live-url", url: productUrl.trim() });
+            }}
+          >
+            <CardHeader>
+              <div className="space-y-0.5">
+                <CardTitle>Analyze a product URL</CardTitle>
+                <p id="product-source-description" className="text-xs text-muted-foreground">
+                  Paste a product link to retrieve and analyze a sample of its reviews.
+                </p>
+              </div>
+              {marketplace && <Badge tone="accent">{marketplace.label}</Badge>}
+            </CardHeader>
+
+            <CardContent className="space-y-5">
+              <label className="block space-y-1.5 text-xs font-medium text-foreground">
+                <span>Product URL</span>
+                <Input
+                  required
+                  type="url"
+                  value={productUrl}
+                  aria-describedby="product-source-description"
+                  onChange={(event) => {
+                    setProductUrl(event.target.value);
+                    setFormError(null);
+                  }}
+                  placeholder="https://www.amazon.in/dp/B08N5WRWNW…"
+                  maxLength={2048}
+                  className="min-h-10 font-mono text-xs sm:text-sm"
+                />
+              </label>
+
+              {marketplace && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Detected marketplace · <strong className="text-foreground">{marketplace.label}</strong>
+                </p>
+              )}
+
+              {detectedMarketplace?.live === false && !formError && !working && (
+                <Alert tone="warning" role="status">
+                  Review retrieval is currently unavailable for this product link. You can use Manual Reviews or CSV Upload.
+                </Alert>
+              )}
+
+              <div className="rounded-lg border border-border bg-background/60 p-4">
+                <p className="mb-2.5 text-xs font-medium text-muted-foreground">
+                  Supported marketplaces
+                </p>
+                <ul
+                  aria-label="Marketplace names"
+                  className="grid max-w-md grid-cols-2 gap-x-6 gap-y-1.5 text-xs font-medium text-foreground sm:grid-cols-4 sm:max-w-none"
+                >
+                  {marketplaceLabels.map(({ site, label }) => {
+                    const statusEntry = marketplaces?.find((item) => item.site === site);
+                    return (
+                      <li key={site} className="flex items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full shrink-0",
+                            statusEntry?.live === false ? "bg-muted-foreground" : "bg-accent",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span>{label}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              <div className="flex justify-end border-t border-border pt-4">
+                <button
+                  type="submit"
+                  disabled={working}
+                  className={buttonStyles({ variant: "primary", size: "lg" })}
+                >
+                  <span>Analyze Product</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </CardContent>
+          </form>
+        </Card>
+      )}
+
+      {/* MANUAL INPUT TAB */}
+      {activeTab === "manual" && (
+        <div className="space-y-4">
+          <Card>
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-foreground">Manual Review Input</h3>
+                  {isDemoLoadedInManual && (
+                    <Badge tone="positive">Bundled Demo Dataset Active (169 Reviews)</Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {isDemoLoadedInManual
+                    ? "Clear the synthetic demo to enter your own reviews."
+                    : "Paste review text and add ratings and any available metadata."}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleLoadDemoIntoManual}
+                  className={buttonStyles({ variant: "secondary", size: "sm" })}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+                  <span>Load Demo Reviews</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearManual}
+                  className={buttonStyles({ variant: "ghost", size: "sm" })}
+                >
+                  Clear
+                </button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="max-h-[600px] space-y-3 overflow-y-auto pr-1">
             {manualReviews.map((rev, idx) => (
-              <div
-                key={rev.review_id || idx}
-                className="p-4 bg-card border border-border rounded-lg shadow-sm space-y-3"
-              >
+              <Card key={rev.review_id || idx} className="p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-foreground flex items-center gap-2">
-                    <span className="w-5 h-5 rounded bg-muted flex items-center justify-center text-[11px] font-mono">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <span className="flex h-5 w-5 items-center justify-center rounded border border-border bg-elevated font-mono text-[11px] tabular-nums">
                       {idx + 1}
                     </span>
-                    Review Entry #{idx + 1}
+                    <span>Review Entry #{idx + 1}</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => handleRemoveManualRow(idx)}
                     disabled={isDemoLoadedInManual}
-                    className="p-1 rounded text-muted-foreground hover:text-rose-500 transition-colors disabled:opacity-40"
+                    aria-label={`Remove review ${idx + 1}`}
                     title="Remove review"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-ui hover:bg-negative-bg hover:text-negative-text disabled:pointer-events-none disabled:opacity-40"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
 
-                <div>
-                  <label htmlFor={`text-${idx}`} className="block text-xs font-medium text-muted-foreground mb-1">
-                    Review Text *
-                  </label>
-                  <textarea
+                <FieldLabel htmlFor={`text-${idx}`} label="Review Text *">
+                  <Textarea
                     id={`text-${idx}`}
                     rows={2}
                     maxLength={8000}
                     value={rev.review_text}
                     readOnly={isDemoLoadedInManual}
                     onChange={(e) => handleUpdateManualRow(idx, "review_text", e.target.value)}
-                    placeholder="Enter customer feedback / review text..."
-                    className="w-full px-3 py-2 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                    placeholder="Enter customer feedback or review text…"
+                    className="text-xs"
                   />
-                </div>
+                </FieldLabel>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label htmlFor={`rating-${idx}`} className="block text-[11px] font-medium text-muted-foreground mb-1">
-                      Rating (1-5) *
-                    </label>
-                    <select
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-4">
+                  <FieldLabel htmlFor={`rating-${idx}`} label="Rating (1-5) *">
+                    <Select
                       id={`rating-${idx}`}
                       value={rev.rating}
                       disabled={isDemoLoadedInManual}
                       onChange={(e) => handleUpdateManualRow(idx, "rating", Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="text-xs"
                     >
-                      <option value={5}>⭐⭐⭐⭐⭐ (5)</option>
-                      <option value={4}>⭐⭐⭐⭐ (4)</option>
-                      <option value={3}>⭐⭐⭐ (3)</option>
-                      <option value={2}>⭐⭐ (2)</option>
-                      <option value={1}>⭐ (1)</option>
-                    </select>
-                  </div>
+                      <option value={5}>5 stars (5)</option>
+                      <option value={4}>4 stars (4)</option>
+                      <option value={3}>3 stars (3)</option>
+                      <option value={2}>2 stars (2)</option>
+                      <option value={1}>1 star (1)</option>
+                    </Select>
+                  </FieldLabel>
 
-                  <div>
-                    <label htmlFor={`date-${idx}`} className="block text-[11px] font-medium text-muted-foreground mb-1">
-                      Review Date
-                    </label>
-                    <input
+                  <FieldLabel htmlFor={`date-${idx}`} label="Review Date">
+                    <Input
                       id={`date-${idx}`}
                       type="date"
                       value={rev.review_date || ""}
                       disabled={isDemoLoadedInManual}
                       onChange={(e) => handleUpdateManualRow(idx, "review_date", e.target.value)}
-                      className="w-full px-2.5 py-1.5 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="text-xs"
                     />
-                  </div>
+                  </FieldLabel>
 
-                  <div>
-                    <label htmlFor={`reviewer-${idx}`} className="block text-[11px] font-medium text-muted-foreground mb-1">
-                      Reviewer ID
-                    </label>
-                    <input
+                  <FieldLabel htmlFor={`reviewer-${idx}`} label="Reviewer ID">
+                    <Input
                       type="text"
                       id={`reviewer-${idx}`}
                       value={rev.reviewer_id || ""}
                       disabled={isDemoLoadedInManual}
                       onChange={(e) => handleUpdateManualRow(idx, "reviewer_id", e.target.value)}
-                      placeholder="e.g. USR_101"
-                      className="w-full px-2.5 py-1.5 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      placeholder="USR_101…"
+                      className="font-mono text-xs"
                     />
-                  </div>
+                  </FieldLabel>
 
-                  <div>
-                    <label htmlFor={`purchase-${idx}`} className="block text-[11px] font-medium text-muted-foreground mb-1">
-                      Verified Purchase
-                    </label>
-                    <select
+                  <FieldLabel htmlFor={`purchase-${idx}`} label="Verified Purchase">
+                    <Select
                       id={`purchase-${idx}`}
                       value={rev.verified_purchase === undefined ? "" : String(rev.verified_purchase)}
                       disabled={isDemoLoadedInManual}
                       onChange={(e) =>
-                        handleUpdateManualRow(idx, "verified_purchase", e.target.value ? e.target.value === "true" : undefined)
+                        handleUpdateManualRow(
+                          idx,
+                          "verified_purchase",
+                          e.target.value ? e.target.value === "true" : undefined,
+                        )
                       }
-                      className="w-full px-2.5 py-1.5 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      className="text-xs"
                     >
                       <option value="">Unknown</option>
                       <option value="true">Yes (Verified)</option>
                       <option value="false">No (Unverified)</option>
-                    </select>
-                  </div>
+                    </Select>
+                  </FieldLabel>
                 </div>
-              </div>
+              </Card>
             ))}
           </div>
 
           {!isDemoLoadedInManual && translationConsent}
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-border">
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
             <button
               type="button"
               onClick={handleAddManualRow}
               disabled={manualReviews.length >= 300 || working || isDemoLoadedInManual}
-              className="px-4 py-2 rounded-md border border-border bg-card hover:bg-muted text-foreground text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
+              className={buttonStyles({ variant: "secondary", size: "md" })}
             >
-              <Plus className="w-3.5 h-3.5" />
-              Add Another Review
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Add Another Review</span>
             </button>
 
             <button
               type="button"
               disabled={working}
-              onClick={() => launch(isDemoLoadedInManual ? { kind: "demo" } : { kind: "manual", reviews: manualReviews, allowExternalTranslation })}
-              className="px-6 py-2.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover shadow-sm flex items-center gap-2 transition-all focus:outline-none focus:ring-2 focus:ring-primary/40"
+              onClick={() =>
+                launch(
+                  isDemoLoadedInManual
+                    ? { kind: "demo" }
+                    : { kind: "manual", reviews: manualReviews, allowExternalTranslation },
+                )
+              }
+              className={buttonStyles({ variant: "primary", size: "lg" })}
             >
-              Analyze {manualReviews.length} Reviews
-              <ArrowRight className="w-4 h-4" />
+              <span>Analyze {manualReviews.length} Reviews</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
       )}
 
-      {/* TAB 2: CSV UPLOAD */}
+      {/* CSV UPLOAD TAB */}
       {activeTab === "csv" && (
-        <div className="space-y-6">
-          <div className="p-4 bg-muted/40 border border-border rounded-lg flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-foreground">CSV Dataset Upload</h3>
-              <p className="text-xs text-muted-foreground">
-                Upload a structured comma-separated values file containing e-commerce reviews.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleUseDemoCsv}
-              className="px-3 py-1.5 rounded-md border border-border bg-card text-foreground hover:bg-muted text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-primary" />
-              Use Demo CSV (169 Reviews)
-            </button>
-          </div>
+        <div className="space-y-4">
+          <Card>
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">CSV Dataset Upload</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Upload a structured UTF-8 comma-separated file containing product reviews (max 2 MB, 300 rows).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleUseDemoCsv}
+                className={buttonStyles({ variant: "secondary", size: "sm" })}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+                <span>Use Demo CSV (169 Reviews)</span>
+              </button>
+            </CardContent>
+          </Card>
 
-          {/* Drag & Drop Area */}
-          <label onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
-            event.preventDefault();
-            chooseCsv(event.dataTransfer.files[0]);
-          }} className="focus-within:ring-2 focus-within:ring-primary border-2 border-dashed border-border hover:border-primary/60 bg-card rounded-lg p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-colors block">
+          <label
+            onDragEnter={(event) => {
+              event.preventDefault();
+              setDragActive(true);
+            }}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={(event) => {
+              event.preventDefault();
+              setDragActive(false);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragActive(false);
+              chooseCsv(event.dataTransfer.files[0]);
+            }}
+            className={cn(
+              "flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed bg-surface px-6 py-10 text-center transition-ui focus-within:ring-2 focus-within:ring-accent",
+              dragActive ? "border-accent bg-primary-soft" : "border-border hover:border-accent/60",
+            )}
+          >
             <input
               type="file"
               accept=".csv"
@@ -470,58 +616,52 @@ function AnalyzeContent() {
               }}
               className="sr-only"
             />
-            <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-3">
-              <UploadCloud className="w-6 h-6" />
-            </div>
+            <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-border bg-elevated text-primary-text">
+              <UploadCloud className="h-5 w-5" aria-hidden="true" />
+            </span>
             <span className="text-sm font-semibold text-foreground">
               {csvFile ? csvFile.name : "Click or drag & drop CSV file here"}
             </span>
-            <span className="text-xs text-muted-foreground mt-1">
+            <span className="mt-1 text-xs text-muted-foreground">
               Supports standard UTF-8 .csv files with header row
             </span>
           </label>
 
-          {/* File Status & Validation Preview */}
-          {csvError && (
-            <div className="p-3 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{csvError}</span>
-            </div>
-          )}
+          {csvError && <Alert tone="negative">{csvError}</Alert>}
 
           {(csvFile || isDemoCsv) && !csvError && (
-            <div className="p-4 rounded-md bg-card border border-border flex items-center justify-between text-xs">
-              <div className="flex items-center gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-                <div>
-                  <div className="font-semibold text-foreground">{csvFile?.name || "Bundled synthetic demo"}</div>
-                  <div className="text-muted-foreground">
-                    {isDemoCsv ? "169 synthetic reviews" : "The server validates the file on submission."}
+            <Card className="px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <CheckCircle2 className="h-5 w-5 shrink-0 text-positive-text" aria-hidden="true" />
+                  <div className="text-xs">
+                    <p className="font-semibold text-foreground">{csvFile?.name || "Bundled synthetic demo"}</p>
+                    <p className="text-muted-foreground">
+                      {isDemoCsv ? "169 synthetic reviews" : "Server validates schema and limits on submission."}
+                    </p>
                   </div>
                 </div>
+                <Badge tone="positive">Selected</Badge>
               </div>
-              <span className="px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-semibold">
-                Selected
-              </span>
-            </div>
+            </Card>
           )}
 
-          {/* Column Format Reference Card */}
-          <div className="p-4 rounded-md bg-muted/50 border border-border space-y-2">
-            <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <Info className="w-3.5 h-3.5 text-primary" />
-              Expected CSV Column Schema:
+          <Card elevated className="p-4 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <Info className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+              <span>Expected CSV Column Schema</span>
             </div>
-            <div className="text-xs font-mono text-muted-foreground bg-background p-2.5 rounded border border-border overflow-x-auto">
+            <div className="overflow-x-auto rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-muted-foreground">
               review_id, review_text, rating, review_date, reviewer_id, product_id, helpful_votes, verified_purchase
             </div>
-            <div className="text-[11px] text-muted-foreground">
-              * Note: <code className="text-foreground">review_text</code> and <code className="text-foreground">rating</code> (1-5) are required. All other metadata fields are optional.
-            </div>
-          </div>
+            <p className="text-[11px] text-muted-foreground">
+              <code className="text-foreground">review_text</code> and <code className="text-foreground">rating</code> (1–5) are required. Optional metadata supports heuristic checks.
+            </p>
+          </Card>
 
           {!!csvFile && translationConsent}
-          <div className="flex justify-end pt-4 border-t border-border">
+
+          <div className="flex justify-end border-t border-border pt-4">
             <button
               type="button"
               disabled={working || (!csvFile && !isDemoCsv)}
@@ -529,48 +669,13 @@ function AnalyzeContent() {
                 if (isDemoCsv) launch({ kind: "demo" });
                 else if (csvFile) launch({ kind: "csv", file: csvFile, allowExternalTranslation });
               }}
-              className="px-6 py-2.5 rounded-md bg-primary text-primary-foreground text-xs font-semibold flex items-center gap-2 hover:bg-primary-hover disabled:opacity-50"
+              className={buttonStyles({ variant: "primary", size: "lg" })}
             >
-              Analyze CSV Dataset
-              <ArrowRight className="w-4 h-4" />
+              <span>Analyze CSV Dataset</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
-      )}
-
-      {activeTab === "url" && (
-        <form className="p-6 bg-card border border-border rounded-lg space-y-4 shadow-sm" onSubmit={(event) => {
-          event.preventDefault();
-          launch({ kind: "live-url", url: productUrl.trim() });
-        }}>
-          <div>
-            <h2 className="text-base font-semibold">Analyze a product URL</h2>
-            <p className="mt-1 text-sm text-muted-foreground" id="product-source-description">
-              Paste a product link to retrieve and analyze a sample of its reviews.
-            </p>
-          </div>
-          <label className="block text-xs font-medium text-muted-foreground">
-            Product URL
-            <input required type="url" value={productUrl} aria-describedby="product-source-description"
-              onChange={(event) => { setProductUrl(event.target.value); setFormError(null); }}
-              placeholder="https://www.amazon.in/dp/B08N5WRWNW" maxLength={2048}
-              className="mt-1 min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 text-base text-foreground" />
-          </label>
-          {marketplace && <p role="status" className="text-sm text-muted-foreground">Detected marketplace · {marketplace.label}</p>}
-          {detectedMarketplace?.live === false && !formError && !working && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Review retrieval is currently unavailable for this product link. You can use Manual Reviews or CSV Upload.
-            </p>
-          )}
-          <ul aria-label="Marketplace names" className="grid max-w-sm grid-cols-2 gap-x-6 gap-y-2 text-sm font-medium text-foreground">
-            {marketplaceLabels.map(({ site, label }) => <li key={site}>{label}</li>)}
-          </ul>
-          <div className="flex justify-end">
-            <button type="submit" disabled={working} className="min-h-11 rounded-md bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
-              Analyze Product
-            </button>
-          </div>
-        </form>
       )}
     </div>
   );
@@ -580,8 +685,8 @@ export default function AnalyzePage() {
   return (
     <Suspense
       fallback={
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center text-xs text-muted-foreground">
-          Loading review analysis workspace...
+        <div className="mx-auto max-w-5xl px-4 py-16 text-center text-xs text-muted-foreground sm:px-6 lg:px-8">
+          Loading review analysis workspace…
         </div>
       }
     >

@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Archive, ChevronLeft, ChevronRight, Copy, Search } from "lucide-react";
 import { request } from "@/lib/api";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
+import { buttonStyles } from "@/components/ui/Button";
+import { Alert } from "@/components/ui/Alert";
+import { PanelSkeleton } from "@/components/ui/Skeleton";
 
 interface ArchiveProduct {
   asin: string;
@@ -77,61 +83,129 @@ export function ArchiveCatalog({ onSelect, disabled }: { onSelect: (url: string)
   }
 
   return (
-    <section aria-labelledby="archive-catalog-heading" className="mt-6 space-y-4 rounded-lg border border-border bg-card p-4 sm:p-6">
-      <div className="space-y-1">
-        <h2 id="archive-catalog-heading" className="font-semibold">Supported Amazon.com products</h2>
-        <p className="text-sm text-muted-foreground">
-          Historical research archive. Catalog availability refers to archived reviews, and listings may have changed.
-        </p>
-        {page && <p className="text-sm text-muted-foreground">
-          {page.sourceName} · {page.collectionPeriod} · {page.supportedProducts.toLocaleString()} products ·{" "}
-          {page.usableReviews.toLocaleString()} usable archived reviews. Each analysis uses up to {page.sampleLimit}.
-        </p>}
-      </div>
-      <label className="block max-w-xl text-sm font-medium">
-        Search archive by product name, ASIN or URL
-        <input type="search" maxLength={2048} value={search} onChange={(event) => onSearch(event.target.value)}
-          placeholder="Try Revlon or B01LSUQSB0"
-          className="mt-1 block w-full rounded-md border border-border bg-background px-3 py-2 text-foreground" />
-      </label>
-      <p className="sr-only" role="status">{copyStatus}</p>
-      {loading ? <p role="status" className="text-sm text-muted-foreground">Loading the local archive catalog…</p>
-        : error ? <div className="space-y-2">
-          <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">{error}</p>
-          <button type="button" onClick={() => { loadPage(offset); setRetry(retry + 1); }}
-            className="text-sm font-semibold text-primary underline">Retry catalog</button>
-        </div>
-        : page?.entries.length ? <>
-          <p className="text-sm text-muted-foreground">
-            {page.matchedProducts.toLocaleString()} matching products · Showing {offset + 1}–{offset + page.entries.length}
-          </p>
-          <ul className="divide-y divide-border">
-            {page.entries.map((product) => (
-              <li key={product.asin} className="flex flex-col gap-2 py-3 sm:flex-row sm:justify-between">
-                <div className="min-w-0 space-y-1">
-                  <p className="break-words text-sm font-semibold">{product.name}</p>
-                  <p className="break-all text-xs text-muted-foreground">{product.url}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {product.reviewCount.toLocaleString()} usable reviews · Posted {product.reviewDateFrom} to {product.reviewDateThrough}
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-start gap-2">
-                  <button type="button" onClick={() => void copyUrl(product)} aria-label={`Copy URL for ${product.asin}`}
-                    className="rounded-md border border-border px-3 py-2 text-xs font-semibold hover:bg-muted">Copy URL</button>
-                  <button type="button" onClick={() => onSelect(product.url)} disabled={disabled}
-                    aria-label={`Select URL for ${product.asin}`}
-                    className="rounded-md border border-border px-3 py-2 text-xs font-semibold text-primary hover:bg-muted disabled:opacity-50">Select URL</button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          {(page.previousOffset !== null || page.nextOffset !== null) && <nav aria-label="Archive catalog pages" className="flex gap-3">
-            {page.previousOffset !== null && <button type="button" onClick={() => loadPage(page.previousOffset ?? offset)}
-              className="rounded-md border border-border px-3 py-2 text-sm">Previous</button>}
-            {page.nextOffset !== null && <button type="button" onClick={() => loadPage(page.nextOffset ?? offset)}
-              className="rounded-md border border-border px-3 py-2 text-sm">Next</button>}
-          </nav>}
-        </> : <p className="text-sm text-muted-foreground">No historical products match this search.</p>}
-    </section>
+    <Card className="mt-6">
+      <section aria-labelledby="archive-catalog-heading">
+        <CardHeader>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Archive className="h-4 w-4 text-primary-text" aria-hidden="true" />
+              <CardTitle id="archive-catalog-heading">Supported Amazon.com products</CardTitle>
+            </div>
+            <CardDescription>
+              Historical research archive. Catalog availability refers to archived reviews, and listings may have changed.
+            </CardDescription>
+            {page && (
+              <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {page.sourceName} · {page.collectionPeriod} · {page.supportedProducts.toLocaleString()} products ·{" "}
+                {page.usableReviews.toLocaleString()} usable archived reviews · up to {page.sampleLimit} per run
+              </p>
+            )}
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <label className="block max-w-xl space-y-1.5 text-xs font-medium text-foreground">
+            <span>Search archive by product name, ASIN or URL</span>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <Input
+                type="search"
+                maxLength={2048}
+                value={search}
+                onChange={(event) => onSearch(event.target.value)}
+                placeholder="Try Revlon or B01LSUQSB0…"
+                className="pl-9"
+              />
+            </div>
+          </label>
+
+          <p className="sr-only" role="status">{copyStatus}</p>
+
+          {loading ? (
+            <PanelSkeleton label="Loading the local archive catalog…" lines={4} />
+          ) : error ? (
+            <div className="space-y-3">
+              <Alert tone="negative">{error}</Alert>
+              <button
+                type="button"
+                onClick={() => {
+                  loadPage(offset);
+                  setRetry(retry + 1);
+                }}
+                className={buttonStyles({ variant: "secondary", size: "sm" })}
+              >
+                Retry catalog
+              </button>
+            </div>
+          ) : page?.entries.length ? (
+            <>
+              <p className="text-xs font-medium tabular-nums text-muted-foreground">
+                {page.matchedProducts.toLocaleString()} matching products · Showing {offset + 1}–{offset + page.entries.length}
+              </p>
+              <ul className="divide-y divide-border rounded-lg border border-border bg-background/40">
+                {page.entries.map((product) => (
+                  <li key={product.asin} className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="break-words text-sm font-medium text-foreground">{product.name}</p>
+                      <p className="break-all font-mono text-[11px] text-muted-foreground">{product.url}</p>
+                      <p className="text-xs tabular-nums text-muted-foreground">
+                        {product.reviewCount.toLocaleString()} usable reviews · Posted {product.reviewDateFrom} to {product.reviewDateThrough}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void copyUrl(product)}
+                        aria-label={`Copy URL for ${product.asin}`}
+                        className={buttonStyles({ variant: "secondary", size: "sm" })}
+                      >
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Copy URL</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSelect(product.url)}
+                        disabled={disabled}
+                        aria-label={`Select URL for ${product.asin}`}
+                        className={buttonStyles({ variant: "primary", size: "sm" })}
+                      >
+                        Select URL
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              {(page.previousOffset !== null || page.nextOffset !== null) && (
+                <nav aria-label="Archive catalog pages" className="flex items-center gap-2">
+                  {page.previousOffset !== null && (
+                    <button
+                      type="button"
+                      onClick={() => loadPage(page.previousOffset ?? offset)}
+                      className={buttonStyles({ variant: "secondary", size: "sm" })}
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Previous</span>
+                    </button>
+                  )}
+                  {page.nextOffset !== null && (
+                    <button
+                      type="button"
+                      onClick={() => loadPage(page.nextOffset ?? offset)}
+                      className={buttonStyles({ variant: "secondary", size: "sm" })}
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </nav>
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">No historical products match this search.</p>
+          )}
+        </CardContent>
+      </section>
+    </Card>
   );
 }

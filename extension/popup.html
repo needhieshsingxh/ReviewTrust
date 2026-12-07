@@ -8,32 +8,75 @@
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
-    <header class="brand">
-      <img src="icons/icon-32.png" alt="" width="28" height="28">
-      <span>ReviewTrust</span>
-      <button id="theme-toggle" class="icon-button" type="button" aria-label="Toggle color theme">◐</button>
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/icon-32.png" alt="" width="24" height="24">
+        <div class="brand-meta">
+          <span class="brand-name">ReviewTrust</span>
+          <span class="version-pill">v1.0.1</span>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <span id="account-chip" class="account-chip hidden"></span>
+        <button id="theme-toggle" class="icon-button" type="button" aria-label="Toggle color theme" title="Toggle color theme">
+          <svg class="icon-svg icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z"></path>
+          </svg>
+          <svg class="icon-svg icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+      </div>
     </header>
+
     <main>
-      <p id="status" class="status" role="status" aria-live="polite">Checking this tab…</p>
-      <section id="product" class="product hidden" aria-live="polite">
-        <p id="marketplace" class="eyebrow"></p>
+      <div id="status-banner" class="status-banner" role="status" aria-live="polite">
+        <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+        <p id="status" class="status">Checking this tab…</p>
+      </div>
+
+      <section id="auth-diagnostic" class="diagnostic hidden" role="alert"></section>
+
+      <section id="product" class="surface-card product hidden" aria-live="polite">
+        <div class="card-top">
+          <span id="marketplace" class="marketplace-pill"></span>
+          <span id="product-badge" class="state-tag">Detected</span>
+        </div>
         <p id="product-url" class="url"></p>
       </section>
-      <section id="account" class="account hidden"></section>
-      <section id="availability" class="availability hidden"></section>
-      <section id="progress" class="progress hidden" aria-live="polite"></section>
-      <section id="result" class="result hidden" aria-live="polite"></section>
+
+      <section id="supported-empty" class="surface-card supported-empty hidden" aria-label="Supported marketplaces">
+        <p class="eyebrow">Supported marketplaces</p>
+        <div class="marketplace-grid">
+          <span>Amazon India</span>
+          <span>Flipkart</span>
+          <span>AliExpress</span>
+          <span>Walmart</span>
+          <span>Target</span>
+          <span>Wayfair</span>
+          <span>Meesho</span>
+          <span>Nykaa</span>
+        </div>
+      </section>
+
+      <section id="progress" class="surface-card progress hidden" aria-live="polite"></section>
+      <section id="result" class="surface-card result hidden" aria-live="polite"></section>
+
       <div class="actions">
+        <button id="dashboard" class="primary hidden" type="button">View Full Dashboard</button>
         <button id="primary-action" class="primary hidden" type="button"></button>
-        <button id="dashboard" class="secondary hidden" type="button">View Full Dashboard</button>
       </div>
+    </main>
+
+    <footer class="command-bar">
       <nav class="links" aria-label="ReviewTrust links">
         <button id="history" type="button">View History</button>
         <button id="website" type="button">Open Website</button>
-        <button id="logout" type="button" class="hidden">Sign out</button>
+        <button id="logout" type="button" class="danger-link hidden">Sign out</button>
       </nav>
-      <p id="warning" class="warning hidden"></p>
-    </main>
+    </footer>
+
     <script type="module" src="popup.mjs"></script>
   </body>
 </html>

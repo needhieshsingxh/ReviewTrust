@@ -7,19 +7,25 @@ import { screeningLabel } from "@/lib/screening";
 import { useAnalysis } from "@/context/AnalysisContext";
 import { ReviewText } from "@/components/ReviewLanguage";
 import {
-  ArrowLeft,
   AlertTriangle,
-  Copy,
-  Scale,
+  ArrowLeft,
   Calendar,
-  Users,
-  FileText,
   CheckCircle2,
-  XCircle,
+  Copy,
+  FileText,
   HelpCircle,
-  ThumbsUp,
   Info,
+  Scale,
+  ThumbsUp,
+  Users,
+  XCircle,
 } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { PanelSkeleton } from "@/components/ui/Skeleton";
+import { buttonStyles } from "@/components/ui/Button";
+import { cn } from "@/lib/cn";
 
 export default function ReviewDetailPage() {
   const params = useParams();
@@ -29,40 +35,53 @@ export default function ReviewDetailPage() {
 
   const review = analysisResult?.analyzedReviews.find((item) => item.review_id === reviewId);
   const unassessed = analysisResult?.unassessedReviews?.find((item) => item.review_id === reviewId);
+
   if (status === "restoring") {
-    return <p role="status" className="mx-auto max-w-4xl px-4 py-16 text-center">Opening the active analysis…</p>;
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12">
+        <PanelSkeleton label="Opening the active analysis…" lines={4} />
+      </div>
+    );
   }
 
   if (!review && unassessed) {
-    return <div className="mx-auto max-w-4xl space-y-4 px-4 py-10">
-      <Link href="/dashboard" className="text-sm font-semibold text-primary hover:underline">Back to Dashboard</Link>
-      <section className="space-y-3 rounded-lg border border-border bg-card p-4 sm:p-6">
-        <h1 className="text-xl font-semibold">Unassessed review</h1>
-        <p className="text-sm text-muted-foreground">{unassessed.languageProcessing.reason} This review has no screening score.</p>
-        <p className="text-sm">{unassessed.review_id} · Original rating {unassessed.rating}/5</p>
-        <ReviewText original={unassessed.review_text} processing={unassessed.languageProcessing} />
-      </section>
-    </div>;
+    return (
+      <div className="mx-auto max-w-4xl space-y-5 px-4 py-8 sm:px-6">
+        <Link href="/dashboard" className={buttonStyles({ variant: "ghost", size: "sm" })}>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Back to Dashboard</span>
+        </Link>
+        <Card className="p-6 space-y-4">
+          <div className="space-y-1">
+            <Badge tone="warning">Not assessed by screening model</Badge>
+            <h1 className="text-xl font-semibold text-foreground">Unassessed review</h1>
+            <p className="text-sm text-muted-foreground">
+              {unassessed.languageProcessing.reason} This review has no screening score.
+            </p>
+          </div>
+          <p className="font-mono text-xs tabular-nums text-foreground">
+            {unassessed.review_id} · Original rating {unassessed.rating}/5
+          </p>
+          <ReviewText original={unassessed.review_text} processing={unassessed.languageProcessing} />
+        </Card>
+      </div>
+    );
   }
+
   if (!review) {
     return (
-      <div className="max-w-4xl mx-auto px-4 py-20 text-center space-y-4">
-        <div className="w-12 h-12 rounded-full bg-muted flex items-center justify-center mx-auto text-muted-foreground">
-          <HelpCircle className="w-6 h-6" />
-        </div>
-        <h2 className="text-xl font-bold text-foreground">Review Record Not Found</h2>
-        <p className="text-xs text-muted-foreground">
-          {error || `Review ${reviewId} is unavailable in the active analysis.`}
-        </p>
-        <div className="pt-2">
-          <Link
-            href="/dashboard"
-            className="px-4 py-2 rounded-md bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary-hover transition-colors shadow-sm inline-flex items-center gap-1.5"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Dashboard
-          </Link>
-        </div>
+      <div className="mx-auto max-w-4xl px-4 py-16">
+        <EmptyState
+          icon={<HelpCircle className="h-6 w-6" aria-hidden="true" />}
+          title="Review Record Not Found"
+          description={error || `Review ${reviewId} is unavailable in the active analysis.`}
+          actions={
+            <Link href="/dashboard" className={buttonStyles({ variant: "primary", size: "md" })}>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back to Dashboard</span>
+            </Link>
+          }
+        />
       </div>
     );
   }
@@ -70,383 +89,381 @@ export default function ReviewDetailPage() {
   const { signals, suspicionScore, classification, sentiment, sentimentScore, mainReasons } = review;
   const screening = analysisResult?.screening;
   const coverage = review.heuristicCoverage;
-  const coverageChecks = coverage ? [
-    ["Text similarity", coverage.similarity],
-    ["Temporal cadence", coverage.temporal],
-    ["Reviewer rating concentration", coverage.reviewerRatings],
-    ["Reviewer posting velocity", coverage.reviewerVelocity],
-  ] as const : [];
+  const coverageChecks = coverage
+    ? ([
+        ["Text similarity", coverage.similarity],
+        ["Temporal cadence", coverage.temporal],
+        ["Reviewer rating concentration", coverage.reviewerRatings],
+        ["Reviewer posting velocity", coverage.reviewerVelocity],
+      ] as const)
+    : [];
 
+  const assessmentTone =
+    classification === "Likely Genuine" ? "positive" : classification === "Uncertain" ? "warning" : "negative";
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* Top Breadcrumb & Actions */}
-      <div className="flex items-center justify-between pb-4 border-b border-border">
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Dashboard
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <Link href="/dashboard" className={buttonStyles({ variant: "ghost", size: "sm" })}>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Back to Dashboard</span>
         </Link>
-        <span className="text-xs font-mono text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground">
           Review Identifier: {review.review_id}
         </span>
       </div>
 
-      {/* Main Review Card & System Assessment */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Review Evidence & Content */}
-        <div className="lg:col-span-8 bg-card border border-border rounded-lg p-6 shadow-sm space-y-6">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 flex items-center justify-between">
-              <span>Review Content</span>
-              <span className="text-[11px] font-normal text-muted-foreground">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <Card className="p-5 sm:p-6 lg:col-span-8 space-y-6">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span className="font-semibold text-foreground">Review Content</span>
+              <span className="tabular-nums">
                 {signals.reviewLength.wordCount} words{review.translatedText ? " in screened English text" : ""}
               </span>
             </div>
-            <ReviewText key={review.review_id} original={review.review_text} translated={review.translatedText} processing={review.languageProcessing} />
+            <ReviewText
+              key={review.review_id}
+              original={review.review_text}
+              translated={review.translatedText}
+              processing={review.languageProcessing}
+            />
           </div>
 
-          {/* Metadata Grid */}
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-3">
-              Review Metadata
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-md bg-muted/40 border border-border">
-                <span className="text-muted-foreground block text-[10px]">Assigned Rating</span>
-                <span className="font-semibold text-foreground text-sm">
-                  {"⭐".repeat(review.rating)} ({review.rating}/5)
+          <div className="space-y-3 border-t border-border pt-5">
+            <h2 className="text-xs font-semibold text-foreground">Review Metadata</h2>
+            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <span className="block text-[11px] text-muted-foreground">Assigned Rating</span>
+                <span className="mt-1 block font-semibold tabular-nums text-foreground">
+                  {review.rating} / 5
                 </span>
               </div>
 
-              <div className="p-3 rounded-md bg-muted/40 border border-border">
-                <span className="text-muted-foreground block text-[10px]">Review Date</span>
-                <span className="font-semibold text-foreground flex items-center gap-1 mt-0.5">
-                  <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
-                  {review.review_date || "N/A"}
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <span className="block text-[11px] text-muted-foreground">Review Date</span>
+                <span className="mt-1 flex items-center gap-1.5 font-semibold tabular-nums text-foreground">
+                  <Calendar className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                  <span>{review.review_date || "N/A"}</span>
                 </span>
               </div>
 
-              <div className="p-3 rounded-md bg-muted/40 border border-border">
-                <span className="text-muted-foreground block text-[10px]">Verified Purchase</span>
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <span className="block text-[11px] text-muted-foreground">Verified Purchase</span>
                 <span
-                  className={`font-semibold flex items-center gap-1 mt-0.5 ${
+                  className={cn(
+                    "mt-1 flex items-center gap-1.5 font-semibold",
                     review.verified_purchase === true
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : "text-amber-600 dark:text-amber-400"
-                  }`}
+                      ? "text-positive-text"
+                      : review.verified_purchase === false
+                        ? "text-warning-text"
+                        : "text-muted-foreground",
+                  )}
                 >
                   {review.verified_purchase === true ? (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Verified
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Verified</span>
                     </>
                   ) : review.verified_purchase === false ? (
-                    <><XCircle className="w-3.5 h-3.5" /> Unverified</>
-                  ) : "Unavailable"}
+                    <>
+                      <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Unverified</span>
+                    </>
+                  ) : (
+                    "Unavailable"
+                  )}
                 </span>
               </div>
 
-              <div className="p-3 rounded-md bg-muted/40 border border-border">
-                <span className="text-muted-foreground block text-[10px]">Reviewer ID</span>
-                <span className="font-mono text-foreground font-medium mt-0.5 block truncate">
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <span className="block text-[11px] text-muted-foreground">Reviewer ID</span>
+                <span className="mt-1 block truncate font-mono font-medium text-foreground">
                   {review.reviewer_id || "Unavailable"}
                 </span>
               </div>
 
-              <div className="p-3 rounded-md bg-muted/40 border border-border">
-                <span className="text-muted-foreground block text-[10px]">Product ID</span>
-                <span className="font-mono text-foreground font-medium mt-0.5 block truncate">
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <span className="block text-[11px] text-muted-foreground">Product ID</span>
+                <span className="mt-1 block truncate font-mono font-medium text-foreground">
                   {review.product_id || analysisResult?.productId || "Unavailable"}
                 </span>
               </div>
 
-              <div className="p-3 rounded-md bg-muted/40 border border-border">
-                <span className="text-muted-foreground block text-[10px]">Helpful Votes</span>
-                <span className="font-semibold text-foreground flex items-center gap-1 mt-0.5">
-                  <ThumbsUp className="w-3.5 h-3.5 text-muted-foreground" />
-                  {review.helpful_votes ?? "Unavailable"}
+              <div className="rounded-lg border border-border bg-background/60 p-3">
+                <span className="block text-[11px] text-muted-foreground">Helpful Votes</span>
+                <span className="mt-1 flex items-center gap-1.5 font-semibold tabular-nums text-foreground">
+                  <ThumbsUp className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                  <span>{review.helpful_votes ?? "Unavailable"}</span>
                 </span>
               </div>
             </div>
           </div>
-        </div>
+        </Card>
 
-        {/* SYSTEM ASSESSMENT PANEL */}
-        <div className="lg:col-span-4 bg-card border border-border rounded-lg p-6 shadow-sm flex flex-col justify-between space-y-6">
+        <Card className="flex flex-col justify-between p-5 sm:p-6 lg:col-span-4 space-y-5">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                System Assessment
-              </span>
-              <span
-                className={`text-xs font-semibold px-2 py-0.5 rounded border ${
-                  classification === "Likely Genuine"
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                    : classification === "Uncertain"
-                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
-                    : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
-                }`}
-              >
-                {screeningLabel(classification, screening)}
-              </span>
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+              <span className="text-xs font-semibold text-foreground">System Assessment</span>
+              <Badge tone={assessmentTone}>{screeningLabel(classification, screening)}</Badge>
             </div>
 
-            <div className="py-6 text-center">
-              <div className="text-xs text-muted-foreground">{screening ? "ML screening score" : "Historical suspicion score"}</div>
-              <div className="text-5xl font-extrabold text-foreground tracking-tight mt-1">
-                {suspicionScore.toFixed(1)} <span className="text-lg font-normal text-muted-foreground">/ 100</span>
-              </div>
-              <div className="w-full bg-muted h-2.5 rounded-full mt-4 overflow-hidden">
+            <div className="py-5 text-center">
+              <p className="text-xs text-muted-foreground">
+                {screening ? "ML screening score" : "Historical suspicion score"}
+              </p>
+              <p className="mt-1 text-4xl font-bold tracking-tight tabular-nums text-foreground">
+                {suspicionScore.toFixed(1)}{" "}
+                <span className="font-mono text-base font-normal text-muted-foreground">/ 100</span>
+              </p>
+              <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-elevated">
                 <div
-                  className={`h-full rounded-full transition-all duration-500 ${
+                  className={cn(
+                    "h-full rounded-full transition-ui",
                     classification === "Likely Genuine"
-                      ? "bg-emerald-500"
+                      ? "bg-positive"
                       : classification === "Uncertain"
-                      ? "bg-amber-500"
-                      : "bg-rose-500"
-                  }`}
+                        ? "bg-warning"
+                        : "bg-negative",
+                  )}
                   style={{ width: `${suspicionScore}%` }}
                 />
               </div>
             </div>
           </div>
 
-          <div className="text-xs text-muted-foreground p-3 rounded bg-muted/40 border border-border space-y-1">
-            <p>{analysisResult?.modelName} {screening ? "score" : "component (65%)"} <strong className="text-foreground">{review.mlScore?.toFixed(2) ?? "Unavailable"}</strong></p>
-            <p>Heuristic {screening ? "points" : "component (35%)"} <strong className="text-foreground">{review.heuristicScore ?? "Unavailable"}</strong></p>
-            <p>{analysisResult?.modelDataset && `Calibrated on ${analysisResult.modelDataset}.`}</p>
-            <p className="pb-2">
+          <div className="space-y-1.5 rounded-lg border border-border bg-background/60 p-3.5 text-xs text-muted-foreground">
+            <p>
+              {analysisResult?.modelName} {screening ? "score" : "component (65%)"}{" "}
+              <strong className="font-mono tabular-nums text-foreground">
+                {review.mlScore?.toFixed(2) ?? "Unavailable"}
+              </strong>
+            </p>
+            <p>
+              Heuristic {screening ? "points" : "component (35%)"}{" "}
+              <strong className="font-mono tabular-nums text-foreground">
+                {review.heuristicScore ?? "Unavailable"}
+              </strong>
+            </p>
+            {analysisResult?.modelDataset && <p>Calibrated on {analysisResult.modelDataset}.</p>}
+            <p className="pb-1">
               {analysisResult?.modelPositiveLabel && `Model positive label: ${analysisResult.modelPositiveLabel}. `}
               {screening ? "The model score is used for screening." : "The combined score is a historical research indicator."}
             </p>
             {screening ? (
-              <p>Flagged at {screening.threshold}/100 or above using the unrounded score. {screening.source}.</p>
+              <p className="border-t border-border pt-2">
+                Flagged at {screening.threshold}/100 or above using the unrounded score. {screening.source}.
+              </p>
             ) : (
-              <>
-                <div className="font-semibold text-foreground">Historical classification bands</div>
-                <div>0–39 Likely Genuine · 40–69 Uncertain · 70–100 Suspicious</div>
-              </>
+              <p className="border-t border-border pt-2">
+                Historical bands: 0–39 Likely Genuine · 40–69 Uncertain · 70–100 Suspicious.
+              </p>
             )}
           </div>
-        </div>
+        </Card>
       </div>
 
-      {/* EVALUATED EVIDENCE SIGNALS BREAKDOWN */}
-      <div>
-        <div className="mb-4">
-          <h3 className="text-base font-semibold text-foreground">Evaluated Review Signals</h3>
+      <section aria-labelledby="signals-heading" className="space-y-4">
+        <div>
+          <h2 id="signals-heading" className="text-base font-semibold text-foreground">
+            Evaluated Review Signals
+          </h2>
           <p className="text-xs text-muted-foreground">
             Heuristics describe available evidence. A check can have insufficient observations or run without finding a trigger.
           </p>
         </div>
 
         {coverage && (
-          <dl className="mb-4 grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 rounded-md border border-border bg-muted/40 p-3 text-xs">
+          <dl className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-surface p-3.5 text-xs min-[380px]:grid-cols-2 sm:grid-cols-4">
             {coverageChecks.map(([label, available]) => (
-              <div key={label}>
-                <dt className="font-medium">{label}</dt>
+              <div key={label} className="rounded-lg bg-elevated/50 px-3 py-2">
+                <dt className="font-medium text-foreground">{label}</dt>
                 <dd className="text-muted-foreground">{available ? "Assessed" : "Insufficient observations"}</dd>
               </div>
             ))}
           </dl>
         )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {/* Signal 1: Similarity */}
-          <div className="p-4 rounded-lg bg-card border border-border shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                <Copy className="w-3.5 h-3.5 text-primary" />
-                Text Similarity
-              </span>
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
-                  signals.textSimilarity.duplicateFlag
-                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                    : signals.textSimilarity.level === "High"
-                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                    : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                }`}
-              >
-                {coverage?.similarity === false ? "Unavailable" : signals.textSimilarity.duplicateFlag
-                  ? "Duplicate Detected"
-                  : `${signals.textSimilarity.level} Similarity (${(signals.textSimilarity.score * 100).toFixed(0)}%)`}
-              </span>
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              {coverage?.similarity === false ? "A comparable batch review is required to check wording overlap." : signals.textSimilarity.duplicateFlag
-                ? `Matched duplicate template with ${signals.textSimilarity.similarReviewIds.length} other review(s) in active dataset.`
-                : signals.textSimilarity.level === "High"
-                ? `High token overlap with cluster of ${signals.textSimilarity.clusterSize} reviews.`
-                : "No strong wording overlap was detected in this batch."}
-            </p>
-          </div>
 
-          {/* Signal 2: Sentiment */}
-          <div className="p-4 rounded-lg bg-card border border-border shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                <Scale className="w-3.5 h-3.5 text-primary" />
-                Sentiment Polarity
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Copy className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+                <span>Text Similarity</span>
               </span>
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded capitalize ${
-                  sentiment === "positive"
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                    : sentiment === "neutral"
-                    ? "bg-slate-500/10 text-slate-600 dark:text-slate-400"
-                    : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                }`}
+              <Badge
+                tone={
+                  coverage?.similarity === false
+                    ? "neutral"
+                    : signals.textSimilarity.duplicateFlag
+                      ? "negative"
+                      : signals.textSimilarity.level === "High"
+                        ? "warning"
+                        : "positive"
+                }
               >
-                {sentiment} (Score: {sentimentScore > 0 ? `+${sentimentScore}` : sentimentScore})
-              </span>
+                {coverage?.similarity === false
+                  ? "Unavailable"
+                  : signals.textSimilarity.duplicateFlag
+                    ? "Duplicate Detected"
+                    : `${signals.textSimilarity.level} (${(signals.textSimilarity.score * 100).toFixed(0)}%)`}
+              </Badge>
             </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Lexicon evaluation: {signals.sentiment.positiveWordCount} positive term(s), {signals.sentiment.negativeWordCount} negative term(s).
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {coverage?.similarity === false
+                ? "A comparable batch review is required to check wording overlap."
+                : signals.textSimilarity.duplicateFlag
+                  ? `Matched duplicate template with ${signals.textSimilarity.similarReviewIds.length} other review(s) in active dataset.`
+                  : signals.textSimilarity.level === "High"
+                    ? `High token overlap with cluster of ${signals.textSimilarity.clusterSize} reviews.`
+                    : "No strong wording overlap was detected in this batch."}
             </p>
-          </div>
+          </Card>
 
-          {/* Signal 3: Rating Mismatch */}
-          <div className="p-4 rounded-lg bg-card border border-border shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                Rating Consistency
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Scale className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+                <span>Sentiment Polarity</span>
               </span>
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
-                  signals.ratingMismatch.isMismatch
-                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                    : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                }`}
-              >
+              <Badge tone={sentiment === "positive" ? "positive" : sentiment === "neutral" ? "neutral" : "negative"}>
+                <span className="capitalize tabular-nums">
+                  {sentiment} ({sentimentScore > 0 ? `+${sentimentScore}` : sentimentScore})
+                </span>
+              </Badge>
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Lexicon evaluation: {signals.sentiment.positiveWordCount} positive term(s),{" "}
+              {signals.sentiment.negativeWordCount} negative term(s).
+            </p>
+          </Card>
+
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <AlertTriangle className="h-3.5 w-3.5 text-warning-text" aria-hidden="true" />
+                <span>Rating Consistency</span>
+              </span>
+              <Badge tone={signals.ratingMismatch.isMismatch ? "negative" : "positive"}>
                 {signals.ratingMismatch.isMismatch ? "Contradiction Flagged" : "Consistent"}
-              </span>
+              </Badge>
             </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {signals.ratingMismatch.reason ||
                 "Assigned numerical star rating aligns with sentiment expressed in review text."}
             </p>
-          </div>
+          </Card>
 
-          {/* Signal 4: Review Length & Spam */}
-          <div className="p-4 rounded-lg bg-card border border-border shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-primary" />
-                Length & Phrasing
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <FileText className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+                <span>Length & Phrasing</span>
               </span>
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
+              <Badge
+                tone={
                   signals.reviewLength.hasPromotionalLanguage || signals.reviewLength.hasRepetitivePhrases
-                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                    : "bg-muted text-foreground"
-                }`}
+                    ? "negative"
+                    : "neutral"
+                }
               >
-                {signals.reviewLength.wordCount} Words ({signals.reviewLength.status})
-              </span>
+                <span className="tabular-nums">
+                  {signals.reviewLength.wordCount} Words ({signals.reviewLength.status})
+                </span>
+              </Badge>
             </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {signals.reviewLength.reason ||
                 "Standard descriptive length without promotional keywords or token repetition."}
             </p>
-          </div>
+          </Card>
 
-          {/* Signal 5: Temporal Pattern */}
-          <div className="p-4 rounded-lg bg-card border border-border shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-sky-500" />
-                Temporal Cadence
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Calendar className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+                <span>Temporal Cadence</span>
               </span>
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
-                  signals.temporalPattern.isAnomaly
-                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                    : "bg-muted text-muted-foreground"
-                }`}
-              >
+              <Badge tone={signals.temporalPattern.isAnomaly ? "negative" : "neutral"}>
                 {signals.temporalPattern.status}
-              </span>
+              </Badge>
             </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {signals.temporalPattern.reason ||
                 (signals.temporalPattern.status === "Insufficient temporal data"
                   ? "Insufficient timeline data in dataset to establish a daily volume baseline."
                   : `The date did not reach the burst threshold in this batch (${signals.temporalPattern.dateReviewCount} reviews).`)}
             </p>
-          </div>
+          </Card>
 
-          {/* Signal 6: Reviewer Activity */}
-          <div className="p-4 rounded-lg bg-card border border-border shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-indigo-500" />
-                Reviewer Behaviour
+          <Card className="p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Users className="h-3.5 w-3.5 text-primary-text" aria-hidden="true" />
+                <span>Reviewer Behaviour</span>
               </span>
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded ${
-                  signals.reviewerActivity.status === "Unusual"
-                    ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                    : "bg-muted text-foreground"
-                }`}
-              >
+              <Badge tone={signals.reviewerActivity.status === "Unusual" ? "negative" : "neutral"}>
                 {coverage && !coverage.reviewerRatings && !coverage.reviewerVelocity
-                  ? "Insufficient observations" : signals.reviewerActivity.status}
-              </span>
+                  ? "Insufficient observations"
+                  : signals.reviewerActivity.status}
+              </Badge>
             </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <p className="text-xs leading-relaxed text-muted-foreground">
               {signals.reviewerActivity.reason ||
                 (signals.reviewerActivity.status === "Unavailable"
                   ? "Reviewer identifier unavailable for this record."
                   : `This batch contains ${signals.reviewerActivity.totalReviewsByUser || 1} review(s) with average rating ${signals.reviewerActivity.avgUserRating || review.rating}/5.`)}
             </p>
+          </Card>
+        </div>
+      </section>
+
+      <Card>
+        <CardHeader>
+          <div className="flex items-center gap-2">
+            <Info className="h-4 w-4 text-primary-text" aria-hidden="true" />
+            <CardTitle>Heuristic evidence</CardTitle>
           </div>
-        </div>
-      </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <ul className="space-y-2 text-xs">
+            {mainReasons.map((reason, i) => (
+              <li key={i} className="flex items-start gap-2.5 text-foreground">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                <span>{reason}</span>
+              </li>
+            ))}
+          </ul>
 
-      {/* WHY FLAGGED? EXPLANATION CARD */}
-      <div className="p-6 rounded-lg bg-card border border-border shadow-sm space-y-4">
-        <div className="flex items-center gap-2">
-          <Info className="w-4 h-4 text-primary" />
-          <h3 className="text-sm font-semibold text-foreground">
-            Heuristic evidence
-          </h3>
-        </div>
+          <div className="space-y-2 border-t border-border pt-4 text-xs text-muted-foreground">
+            <h3 className="font-semibold text-foreground">Model evidence</h3>
+            <p>Terms with the strongest directional influence on the base model for this review.</p>
+            {review.modelEvidence?.length ? (
+              <ul className="flex flex-wrap gap-2 pt-1">
+                {review.modelEvidence.map((item) => (
+                  <li key={item.term}>
+                    <Badge tone={item.direction === "raises" ? "negative" : "positive"}>
+                      <strong>{item.term}</strong> {item.direction} suspicion
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No informative terms were identified by the model.</p>
+            )}
+          </div>
 
-        <ul className="space-y-2 text-xs text-muted-foreground">
-          {mainReasons.map((reason, i) => (
-            <li key={i} className="flex items-start gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0 mt-1.5" />
-              <span className="text-foreground">{reason}</span>
-            </li>
-          ))}
-        </ul>
-
-        <div className="pt-3 border-t border-border space-y-2 text-xs text-muted-foreground">
-          <h4 className="font-semibold text-foreground">Model evidence</h4>
-          <p>Terms with the strongest directional influence on the base model for this review.</p>
-          {review.modelEvidence?.length ? (
-            <ul className="flex flex-wrap gap-2">
-              {review.modelEvidence.map((item) => (
-                <li key={item.term} className="rounded border border-border px-2 py-1">
-                  <strong className="text-foreground">{item.term}</strong> {item.direction} suspicion
-                </li>
-              ))}
-            </ul>
-          ) : <p>No informative terms were identified by the model.</p>}
-        </div>
-
-        <div className="pt-3 border-t border-border flex justify-end text-xs">
-          <button
-            onClick={() => router.push("/dashboard")}
-            className="px-4 py-1.5 rounded bg-muted hover:bg-border text-foreground font-medium transition-colors"
-          >
-            Back to Dashboard
-          </button>
-        </div>
-      </div>
+          <div className="flex justify-end border-t border-border pt-4">
+            <button
+              type="button"
+              onClick={() => router.push("/dashboard")}
+              className={buttonStyles({ variant: "secondary", size: "sm" })}
+            >
+              Back to Dashboard
+            </button>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

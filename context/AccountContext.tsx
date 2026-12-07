@@ -104,19 +104,34 @@ export function AccountGate({ children }: { children: ReactNode }) {
   if (loading || !user) {
     const next = loading ? pathname : pathname + window.location.search;
     return (
-      <section className="mx-auto my-12 max-w-lg space-y-3 rounded-lg border border-border bg-card p-6 sm:p-8">
-        <h1 className="text-xl font-semibold">{loading ? "Checking your session…" : "Sign in to ReviewTrust"}</h1>
+      <section className="mx-auto my-12 max-w-md space-y-4 rounded-xl border border-border bg-surface p-6 sm:p-8">
+        <div className="space-y-1.5">
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">
+            {loading ? "Checking your session…" : "Sign in to ReviewTrust"}
+          </h1>
+          {error ? (
+            <p role="alert" className="text-sm text-negative-text">{error}</p>
+          ) : !loading && (
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Run analyses and access your private reports and history.
+            </p>
+          )}
+        </div>
         {error ? (
-          <>
-            <p role="alert" className="text-sm text-muted-foreground">{error}</p>
-            <button type="button" onClick={() => void refresh()} className="font-semibold text-primary">Try again</button>
-          </>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex min-h-9 items-center rounded-md border border-border bg-elevated px-3.5 py-2 text-sm font-medium text-foreground transition-ui hover:bg-muted"
+          >
+            Try again
+          </button>
         ) : !loading && (
-          <>
-            <p className="text-sm text-muted-foreground">Run analyses and access your private reports and history.</p>
-            <Link href={{ pathname: "/login", query: { next } }}
-              className="inline-flex rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Sign in</Link>
-          </>
+          <Link
+            href={{ pathname: "/login", query: { next } }}
+            className="inline-flex min-h-9 items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-ui hover:bg-primary-hover"
+          >
+            Sign in
+          </Link>
         )}
       </section>
     );
